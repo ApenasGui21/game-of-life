@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#090c18">
+  <meta name="description" content="Missões e progresso em um RPG pessoal.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch.png">
+  <link rel="stylesheet" href="./style.css">
+  <title>Game of Life</title>
+</head>
+<body>
+  <header class="top shell">
+    <a class="brand" href="#status"><img src="./icons/icon-192.png" alt="" width="42" height="42"> Game of Life</a>
+    <button id="settings-button" class="soft" type="button">Configurações</button>
+  </header>
+  <main class="shell" id="screen" tabindex="-1"></main>
+  <nav aria-label="Telas principais"><div class="nav-inner">
+    <a href="#status"><span aria-hidden="true">◇</span>Status</a>
+    <a href="#missions"><span aria-hidden="true">☷</span>Missões</a>
+    <a href="#evolution"><span aria-hidden="true">↗</span>Evolução</a>
+  </div></nav>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="mission-form">
+      <div class="row"><h2 id="editor-title">Nova missão</h2><button type="button" class="soft" data-close="editor">Fechar</button></div>
+      <label>Nome<input name="name" maxlength="100" required placeholder="Ex. Correr 5 km"></label>
+      <label>Descrição <small>(opcional)</small><textarea name="description" maxlength="1000" rows="2"></textarea></label>
+      <div class="form-grid">
+        <label>Prazo <small>(opcional)</small><input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
+        <label>Dificuldade<select name="difficulty"></select></label>
+      </div>
+      <fieldset><legend>Atributos</legend><div class="choices" id="attribute-choices"></div></fieldset>
+      <p class="inline-error" id="form-error" role="alert"></p>
+      <button class="primary wide">Salvar missão</button>
+    </form>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="row"><h2 id="settings-title">Configurações</h2><button type="button" class="soft" data-close="settings">Fechar</button></div>
+    <form id="player-form">
+      <label>Nome do jogador<input name="player" maxlength="40" required></label>
+      <button class="primary wide">Salvar nome</button>
+    </form>
+    <section class="backup">
+      <h3>Backup do progresso</h3>
+      <p class="muted">Importar um arquivo substitui o progresso deste aparelho.</p>
+      <div class="actions"><button id="export" class="soft">Exportar backup</button><button id="import" class="soft">Importar backup</button></div>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+    </section>
+    <p class="muted" id="offline-status" role="status"></p>
+    <button id="install" class="soft" hidden>Instalar aplicativo</button>
+  </dialog>
+  <dialog id="level-dialog" class="reward" aria-labelledby="reward-title">
+    <div class="reward-mark" aria-hidden="true">✦</div>
+    <h2 id="reward-title">Subiu de nível!</h2>
+    <p id="reward-xp" class="muted"></p>
+    <ul id="reward-list"></ul>
+    <button class="primary wide" data-close="level-dialog">Continuar</button>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2><p id="confirm-copy"></p>
+    <div class="actions"><button type="button" class="soft" data-close="confirm-dialog">Cancelar</button><button type="button" class="primary" id="confirm-action">Confirmar</button></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

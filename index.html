@@ -21,20 +21,51 @@
     <a href="#status"><span aria-hidden="true">◇</span>Status</a>
     <a href="#missions"><span aria-hidden="true">☷</span>Missões</a>
     <a href="#evolution"><span aria-hidden="true">↗</span>Evolução</a>
+    <a href="#sleep"><span aria-hidden="true">☾</span>Sono</a>
+    <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
   </div></nav>
+  <dialog id="journal-editor" aria-labelledby="journal-title">
+    <form id="journal-form">
+      <div class="row"><h2 id="journal-title"></h2><button type="button" class="soft" data-close="journal-editor">Fechar</button></div>
+      <p id="journal-day-summary" class="muted"></p>
+      <details id="journal-activities" class="journal-activities">
+        <summary>Atividades concluídas</summary><ul id="journal-activity-list" class="list"></ul>
+      </details>
+      <label>Sobre o dia<textarea name="note" rows="6" maxlength="10000" placeholder="O que aconteceu hoje?"></textarea></label>
+      <fieldset><legend>Como me senti <small>(até duas emoções)</small></legend>
+        <div class="choices" id="journal-emotions"></div>
+      </fieldset>
+      <fieldset><legend>Marcadores</legend>
+        <div class="choices" id="journal-marker-choices"></div>
+        <label>Novos marcadores <small>(separe por vírgulas)</small>
+          <input name="newMarkers" type="text" maxlength="300" placeholder="Academia, Jogar, Amigos">
+        </label>
+      </fieldset>
+      <button class="primary wide">Salvar dia</button>
+    </form>
+  </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="mission-form">
       <div class="row"><h2 id="editor-title">Nova missão</h2><button type="button" class="soft" data-close="editor">Fechar</button></div>
       <label>Nome<input name="name" maxlength="100" required placeholder="Ex. Correr 5 km"></label>
       <label>Descrição <small>(opcional)</small><textarea name="description" maxlength="1000" rows="2"></textarea></label>
       <div class="form-grid">
-        <label>Prazo <small>(opcional)</small><input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
-        <label>Dificuldade<select name="difficulty"></select></label>
+        <label id="due-field">Prazo <small>(opcional)</small><input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
+        <label>Recompensa<select name="missionXp" required></select></label>
       </div>
       <fieldset><legend>Atributos</legend><div class="choices" id="attribute-choices"></div></fieldset>
+      <div id="subcategory-fields"></div>
+      <label id="fixed-editor-date" hidden>Data da atividade<input name="recordDay" type="date"></label>
       <p class="inline-error" id="form-error" role="alert"></p>
-      <button class="primary wide">Salvar missão</button>
+      <button id="save-mission" class="primary wide">Salvar missão</button>
     </form>
+  </dialog>
+  <dialog id="quick" aria-labelledby="quick-title">
+    <div class="row"><h2 id="quick-title">Registro rápido</h2><button type="button" class="soft" data-close="quick">Fechar</button></div>
+    <label class="quick-category">Categoria<select id="quick-category"></select></label>
+    <label class="quick-category">Data da atividade<input id="quick-date" type="date" required></label>
+    <div class="stack" id="quick-list"></div>
+    <button class="soft wide" id="new-fixed">＋ Criar fixa e concluir</button>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <div class="row"><h2 id="settings-title">Configurações</h2><button type="button" class="soft" data-close="settings">Fechar</button></div>
@@ -52,11 +83,14 @@
     <button id="install" class="soft" hidden>Instalar aplicativo</button>
   </dialog>
   <dialog id="level-dialog" class="reward" aria-labelledby="reward-title">
-    <div class="reward-mark" aria-hidden="true">✦</div>
+    <div id="reward-particles" aria-hidden="true"></div>
     <h2 id="reward-title">Subiu de nível!</h2>
     <p id="reward-xp" class="muted"></p>
-    <ul id="reward-list"></ul>
-    <button class="primary wide" data-close="level-dialog">Continuar</button>
+    <p id="reward-track"></p>
+    <p id="reward-level" aria-live="polite"></p>
+    <progress id="reward-bar" aria-label="Progresso da subida de nível"></progress>
+    <p id="reward-rank"></p>
+    <button id="reward-continue" class="primary wide" data-close="level-dialog" hidden>Uhuul!</button>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <h2 id="confirm-title"></h2><p id="confirm-copy"></p>

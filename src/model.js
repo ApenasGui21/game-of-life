@@ -1,20 +1,143 @@
-import { attributes, difficulties, balance } from './config.js';
+import { attributes, difficulties, balance, randomMissions, journalEmotions } from './config.js';
 import { titles } from './titles.js';
 
 export const tracks = ['general', ...Object.keys(attributes)];
 export const trackName = key => attributes[key]?.name || 'Nível geral';
 export const fresh = () => ({ version: 1, player: 'Guilherme', missions: [] });
+const fixedExamples = [
+  ['intelligence', 'Estudar por 25 minutos'],
+  ['strength', 'Treinar na academia'],
+  ['charisma', 'Praticar oratória'],
+  ['creativity', 'Trabalhar em um projeto criativo'],
+  ['exploration', 'Visitar um lugar novo'],
+  ['vitality', 'Organizar o dia seguinte'],
+].map(([attribute, name]) => ({
+  id: 'fixed-' + attribute, name, description: '', difficulty: 'easy',
+  xp: difficulties.easy[1], attrs: [attribute],
+}));
+
+export const fixedMissions = state => state.fixedMissions ?? fixedExamples;
+
+export function recordFixed(state, templateId, entryId, timestamp, draft) {
+  if (state.missions.some(mission => mission.id === entryId)) return state;
+  const templates = fixedMissions(state);
+  const template = draft
+    ? { id: templateId, name: draft.name, description: draft.description,
+        difficulty: draft.difficulty, xp: draft.xp, attrs: draft.attrs,
+        ...(draft.subcategories ? { subcategories: draft.subcategories } : {}) }
+    : templates.find(item => item.id === templateId);
+  if (!template || (draft && templates.some(item => item.id === templateId))) return state;
+  const entry = {
+    ...template, id: entryId, due: '', quick: true,
+    createdAt: timestamp, completedAt: timestamp,
+  };
+  return {
+    ...state,
+    fixedMissions: draft ? [...templates, template] : templates,
+    missions: [...state.missions, entry],
+  };
+}
+
+export function projectReady(missions, id) {
+  const tasks = missions.filter(item => item.projectId === id);
+  return tasks.length > 0 && tasks.every(item => item.completedAt);
+}
+
+export function deleteMission(state, id) {
+  const mission = state.missions.find(item => item.id === id);
+  const next = mission?.projectId ? reopen(state, mission.projectId) : state;
+  return { ...next, missions: next.missions.filter(item => item.id !== id && item.projectId !== id) };
+}
+
+export const dailyEntryId = (id, date) => 'daily:' + id + ':' + date;
+
+export const sleepMoods = { tired: 'Cansado', ok: 'Ok', rested: 'Descansado' };
+export const sleepSettings = state => ({ goal: 480, dailyId: '', ...state.sleepSettings });
+
+export function dailyCompleted(state, id, date, ids) {
+  const completed = ids ? ids.has(dailyEntryId(id, date))
+    : state.missions.some(item => item.id === dailyEntryId(id, date) && item.completedAt);
+  if (completed) return true;
+  const { goal, dailyId } = sleepSettings(state);
+  return id === dailyId && state.missions.some(item => item.sleep?.date === date && item.sleep.minutes >= goal);
+}
+
+export function recordSleep(state, entry, now = new Date()) {
+  const { date, minutes, mood } = entry;
+  if (!date || !validDue(date) || date > day(now) || !Number.isInteger(minutes) ||
+      minutes < 1 || minutes > 1440 || (mood && !Object.hasOwn(sleepMoods, mood))) {
+    throw new Error('Informe uma data até hoje e uma duração entre 1 minuto e 24 horas.');
+  }
+  const settings = sleepSettings(state);
+  const prior = state.missions.find(item => item.id === 'sleep:' + date);
+  const linkedId = settings.dailyId || prior?.sleep.dailyId || '';
+  const existing = linkedId && state.missions.find(item =>
+    item.id === dailyEntryId(linkedId, date) && item.completedAt);
+  const xp = Math.max(0, Math.floor(minutes / 60) - (existing?.xp ?? 0));
+  const timestamp = prior?.completedAt ?? fixedTimestamp(date, now);
+  const mission = {
+    id: 'sleep:' + date, name: 'Registro de sono', description: '',
+    difficulty: 'trivial', xp, attrs: ['vitality'], due: '',
+    quick: true, createdAt: timestamp, completedAt: timestamp,
+    sleep: { date, minutes, mood, dailyId: linkedId },
+  };
+  return { ...state, missions: [...state.missions.filter(item => item.id !== mission.id), mission] };
+}
+
+export function recordDaily(state, id, now = new Date()) {
+  const template = (state.dailyMissions ?? []).find(item => item.id === id);
+  const entryId = dailyEntryId(id, day(now));
+  if (!template || id === sleepSettings(state).dailyId || state.missions.some(item => item.id === entryId)) return state;
+  const timestamp = now.toISOString();
+  return { ...state, missions: [...state.missions, {
+    ...template, id: entryId, due: '', quick: true, createdAt: timestamp, completedAt: timestamp,
+  }] };
+}
+
+export function randomMission(date = day()) {
+  // A calendar-day index keeps the selection stable across DST and reloads.
+  const ordinal = Date.parse(date + 'T00:00:00Z') / 86400000;
+  const index = ((ordinal % randomMissions.length) + randomMissions.length) % randomMissions.length;
+  const [attribute, name] = randomMissions[index];
+  return { id: 'random:' + date, name, description: '', difficulty: 'trivial',
+    xp: 5, attrs: [attribute] };
+}
+
+export function recordRandom(state, now = new Date()) {
+  const mission = randomMission(day(now));
+  if (state.missions.some(item => item.id === mission.id)) return state;
+  const timestamp = now.toISOString();
+  return { ...state, missions: [...state.missions, {
+    ...mission, due: '', quick: true, createdAt: timestamp, completedAt: timestamp,
+  }] };
+}
+
 export function progress(xp, key) {
   let level = 1;
   let remaining = xp;
-  let cost = balance.firstLevelCost;
+  const multiplier = key === 'general' ? balance.generalMultiplier : 1;
+  let cost = balance.firstLevelCost * multiplier;
   while (remaining >= cost && level < titles[key].length) {
     remaining -= cost;
     level++;
-    cost += balance.growthPerLevel;
+    cost += balance.growthPerLevel * multiplier;
   }
   const max = level === titles[key].length;
   return { xp, level, title: titles[key][level - 1], remaining, cost, max };
+}
+
+// Describe completed bars and the final position after an XP gain.
+export function progressPath(fromXp, toXp, key) {
+  const start = progress(fromXp, key);
+  const end = progress(toXp, key);
+  const crossings = [];
+  let previous = start;
+  while (previous.level < end.level) {
+    const next = progress(previous.xp + previous.cost - previous.remaining, key);
+    crossings.push({ previous, next });
+    previous = next;
+  }
+  return { start, end, crossings };
 }
 
 export function summarize(missions, baseline = []) {
@@ -23,12 +146,16 @@ export function summarize(missions, baseline = []) {
   const completed = missions.filter(mission => mission.completedAt)
     .sort((a, b) => a.completedAt.localeCompare(b.completedAt) || a.id.localeCompare(b.id));
   for (const mission of baseline) {
-    for (const key of ['general', ...mission.attrs]) totals[key] += mission.xp;
+    totals.general += mission.xp;
+    const share = Math.ceil(mission.xp / mission.attrs.length);
+    for (const key of mission.attrs) totals[key] += share;
   }
   for (const mission of completed) {
+    const reward = mission.xp;
+    const share = Math.ceil(reward / mission.attrs.length);
     for (const key of ['general', ...mission.attrs]) {
       const before = progress(totals[key], key).level;
-      totals[key] += mission.xp;
+      totals[key] += key === 'general' ? reward : share;
       const after = progress(totals[key], key).level;
       for (let level = before + 1; level <= after; level++) {
         levels.push({ key, level, title: titles[key][level - 1], date: mission.completedAt, missionId: mission.id });
@@ -40,12 +167,14 @@ export function summarize(missions, baseline = []) {
 
 export function complete(state, id, date = new Date().toISOString()) {
   const mission = state.missions.find(item => item.id === id);
-  if (!mission || mission.completedAt) return state;
+  if (!mission || mission.completedAt || (mission.project && !projectReady(state.missions, id))) return state;
   return { ...state, missions: state.missions.map(item => item.id === id ? { ...item, completedAt: date } : item) };
 }
 
 export function reopen(state, id) {
-  return { ...state, missions: state.missions.map(item => item.id === id ? { ...item, completedAt: null } : item) };
+  const projectId = state.missions.find(item => item.id === id)?.projectId;
+  return { ...state, missions: state.missions.filter(item => item.id !== id || !item.quick)
+    .map(item => item.id === id || item.id === projectId ? { ...item, completedAt: null } : item) };
 }
 
 export function day(date = new Date()) {
@@ -66,10 +195,18 @@ export function bucket(mission, now = new Date()) {
 }
 export function periodStart(period, now = new Date()) {
   const today = fromDay(day(now));
-  if (period === 'week') return monday(today);
-  if (period === 'month') return new Date(today.getFullYear(), today.getMonth(), 1);
-  if (period === 'year') return new Date(today.getFullYear(), 0, 1);
+  if (period === 'week') return shift(today, -6);
+  if (period === 'month') return shift(today, -29);
+  if (period === 'year') return new Date(today.getFullYear(), today.getMonth() - 11, 1);
   return null;
+}
+
+export function fixedTimestamp(date, now = new Date()) {
+  if (!date || date === day(now)) return now.toISOString();
+  if (!validDue(date) || date > day(now)) throw new Error('Escolha uma data válida até hoje.');
+  const local = fromDay(date);
+  local.setHours(12);
+  return local.toISOString();
 }
 
 const validStamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
@@ -77,28 +214,153 @@ const validStamp = value => typeof value === 'string' && Number.isFinite(Date.pa
 const validDue = value => value === '' || (typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}$/.test(value) && day(fromDay(value)) === value);
 
+const markerName = name => typeof name === 'string' && Boolean(name.trim()) && name.length <= 40;
+
+export function journalMarkerNames(state) {
+  return [...new Set([
+    ...(state.journalMarkers ?? []),
+    ...Object.values(state.journal ?? {}).flatMap(entry => entry.markers ?? []),
+  ])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+function validJournalEntry(date, entry) {
+  return Boolean(date && validDue(date) && entry && typeof entry.text === 'string' &&
+    entry.text.length <= 10000 && Array.isArray(entry.emotions) && entry.emotions.length <= 2 &&
+    new Set(entry.emotions).size === entry.emotions.length &&
+    entry.emotions.every(key => Object.hasOwn(journalEmotions, key)) &&
+    (entry.markers === undefined || (Array.isArray(entry.markers) && entry.markers.every(markerName))));
+}
+
+export function saveJournalEntry(state, date, entry) {
+  if (!validJournalEntry(date, entry)) throw new Error('Revise a anotação e escolha até duas emoções.');
+  const journal = { ...state.journal };
+  const text = entry.text.trim();
+  const names = new Map(journalMarkerNames(state).map(name => [name.toLocaleLowerCase('pt-BR'), name]));
+  const markers = new Set();
+  for (const raw of entry.markers ?? []) {
+    const name = raw.trim();
+    const key = name.toLocaleLowerCase('pt-BR');
+    if (!names.has(key)) names.set(key, name);
+    markers.add(names.get(key));
+  }
+  if (text || entry.emotions.length || markers.size) {
+    journal[date] = { text, emotions: [...entry.emotions], ...(markers.size ? { markers: [...markers] } : {}) };
+  } else delete journal[date];
+  return { ...state, journal, ...(names.size ? { journalMarkers: [...names.values()] } : {}) };
+}
+
+export function journalActivity(missions, category, subcategory) {
+  const result = new Map();
+  for (const mission of missions) {
+    if (!mission.completedAt || (category && !mission.attrs.includes(category)) ||
+        (category && subcategory && mission.subcategories?.[category] !== subcategory)) continue;
+    const date = mission.sleep?.date ?? day(new Date(mission.completedAt));
+    const daily = result.get(date) ?? { count: 0, xp: 0 };
+    daily.count++;
+    daily.xp += category ? Math.ceil(mission.xp / mission.attrs.length) : mission.xp;
+    result.set(date, daily);
+  }
+  return result;
+}
+
 export function parseBackup(raw) {
   const data = JSON.parse(raw);
   if (data?.version !== 1 || typeof data.player !== 'string' ||
       !data.player.trim() || data.player.length > 40 || !Array.isArray(data.missions)) {
     throw new Error('Formato de backup inválido ou versão incompatível.');
   }
-  const ids = new Set();
-  const missions = data.missions.map(item => {
+  const readMission = (item, ids) => {
     if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id) ||
         typeof item.name !== 'string' || !item.name.trim() || item.name.length > 100 ||
         typeof item.description !== 'string' || item.description.length > 1000 ||
         !Object.hasOwn(difficulties, item.difficulty) || !Number.isSafeInteger(item.xp) ||
-        item.xp < 1 || item.xp > 1000000 || !validDue(item.due) ||
+        item.xp < (item.sleep ? 0 : 1) || item.xp > 1000000 || !validDue(item.due) ||
+        (item.quick !== undefined && (item.quick !== true || item.completedAt === null)) ||
         !validStamp(item.createdAt) || (item.completedAt !== null &&
           (!validStamp(item.completedAt) || item.completedAt < item.createdAt)) ||
         !Array.isArray(item.attrs) || !item.attrs.length || new Set(item.attrs).size !== item.attrs.length ||
         !item.attrs.every(key => Object.hasOwn(attributes, key))) {
       throw new Error('O backup contém uma missão inválida ou repetida.');
     }
+    let sleep;
+    if (item.sleep !== undefined) {
+      const { date, minutes, mood, dailyId } = item.sleep ?? {};
+      if (!date || !validDue(date) || item.id !== 'sleep:' + date || !item.completedAt || item.quick !== true ||
+          item.attrs.length !== 1 || item.attrs[0] !== 'vitality' || !Number.isInteger(minutes) || minutes < 1 ||
+          minutes > 1440 || item.xp > Math.floor(minutes / 60) || typeof dailyId !== 'string' ||
+          (mood !== '' && !Object.hasOwn(sleepMoods, mood))) throw new Error('O backup contém um registro de sono inválido.');
+      sleep = { date, minutes, mood, dailyId };
+    }
     ids.add(item.id);
     const { id, name, description, due, difficulty, xp, attrs, createdAt, completedAt } = item;
-    return { id, name, description, due, difficulty, xp, attrs, createdAt, completedAt };
-  });
-  return { version: 1, player: data.player, missions };
+    const subcategories = Object.fromEntries(attrs.flatMap(key => {
+      const label = item.subcategories?.[key];
+      return typeof label === 'string' && label.trim() && label.length <= 60 ? [[key, label]] : [];
+    }));
+    return { id, name, description, due, difficulty, xp, attrs, createdAt, completedAt,
+      ...(item.quick ? { quick: true } : {}),
+      ...(sleep ? { sleep } : {}),
+      ...(Object.keys(subcategories).length ? { subcategories } : {}),
+      ...(item.project === true ? { project: true } : {}),
+      ...(typeof item.projectId === 'string' ? { projectId: item.projectId } : {}) };
+  };
+  const ids = new Set();
+  const missions = data.missions.map(item => readMission(item, ids));
+  const restored = { version: 1, player: data.player, missions };
+  const projects = new Map(missions.filter(item => item.project).map(item => [item.id, item]));
+  for (const item of missions) {
+    if (!item.projectId) continue;
+    const parent = projects.get(item.projectId);
+    if (item.project || item.quick || !parent || parent.attrs.join() !== item.attrs.join()) {
+      throw new Error('O backup contém uma tarefa de projeto incompatível.');
+    }
+  }
+  for (const project of projects.values()) {
+    if (project.completedAt && !projectReady(missions, project.id)) {
+      throw new Error('O backup contém um projeto concluído com tarefas pendentes.');
+    }
+  }
+  for (const key of ['fixedMissions', 'dailyMissions']) {
+    if (data[key] === undefined) continue;
+    if (!Array.isArray(data[key])) throw new Error('Lista de modelos inválida.');
+    const templateIds = new Set();
+    restored[key] = data[key].map(item => {
+      const { id, name, description, difficulty, xp, attrs, subcategories } = readMission({
+        ...item, due: '', createdAt: '2000-01-01T00:00:00.000Z', completedAt: null, quick: undefined,
+      }, templateIds);
+      return { id, name, description, difficulty, xp, attrs, ...(subcategories ? { subcategories } : {}) };
+    });
+  }
+  if (data.subcategories !== undefined) {
+    restored.subcategories = Object.fromEntries(Object.keys(attributes).flatMap(key => {
+      const values = data.subcategories?.[key];
+      return Array.isArray(values)
+        ? [[key, [...new Set(values.filter(label => typeof label === 'string' && label.trim() && label.length <= 60))]]]
+        : [];
+    }));
+  }
+  if (data.sleepSettings !== undefined) {
+    const { goal, dailyId } = data.sleepSettings ?? {};
+    if (!Number.isInteger(goal) || goal < 1 || goal > 1440 || typeof dailyId !== 'string') {
+      throw new Error('O backup contém uma configuração de sono inválida.');
+    }
+    restored.sleepSettings = { goal, dailyId };
+  }
+  if (data.journal !== undefined) {
+    if (!data.journal || typeof data.journal !== 'object' || Array.isArray(data.journal)) {
+      throw new Error('O backup contém um diário inválido.');
+    }
+    restored.journal = Object.fromEntries(Object.entries(data.journal).map(([date, entry]) => {
+      if (!validJournalEntry(date, entry)) throw new Error('O backup contém uma anotação inválida.');
+      return [date, { text: entry.text, emotions: entry.emotions,
+        ...(entry.markers?.length ? { markers: [...new Set(entry.markers)] } : {}) }];
+    }));
+  }
+  if (data.journalMarkers !== undefined) {
+    if (!Array.isArray(data.journalMarkers) || !data.journalMarkers.every(markerName)) {
+      throw new Error('O backup contém marcadores inválidos.');
+    }
+    restored.journalMarkers = [...new Set(data.journalMarkers)];
+  }
+  return restored;
 }

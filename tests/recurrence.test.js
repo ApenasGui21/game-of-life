@@ -1,0 +1,36 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fresh, nextProjectTask, nextRecurringOccurrence, parseBackup, recordRecurring, validateRecurrence } from '../src/model.js';
+
+const template = (pattern, start, weekday) => ({
+  id: 'routine', name: 'Revisar agenda', description: '', attrs: ['intelligence'], xp: 15, difficulty: 'easy',
+  recurrence: validateRecurrence({ pattern, start, weekday }),
+});
+
+test('a recurring series advances after completion or a missed date and grants XP once', () => {
+  const series = template('fortnight', '2026-12-10');
+  const state = { ...fresh(), recurringMissions: [series] };
+  const date = new Date(2026, 11, 10, 15);
+  const expected = nextRecurringOccurrence(series, [], '2026-12-10');
+  const completed = recordRecurring(state, expected.id, date);
+  assert.equal(completed.missions[0].xp, 15);
+  assert.strictEqual(recordRecurring(completed, expected.id, date), completed);
+  assert.equal(nextRecurringOccurrence(series, completed.missions, '2026-12-10').due, '2026-12-25');
+  assert.equal(nextRecurringOccurrence(series, [], '2026-12-11').due, '2026-12-25');
+  assert.deepEqual(parseBackup(JSON.stringify(completed)), completed);
+});
+
+test('weekly and monthly schedules respect their initial dates and short months', () => {
+  assert.equal(nextRecurringOccurrence(template('weekly', '2026-12-10', 1), [], '2026-12-10').due, '2026-12-14');
+  assert.equal(nextRecurringOccurrence(template('first', '2026-12-10'), [], '2026-12-12').due, '2027-01-01');
+  const monthly = template('monthly', '2027-01-31');
+  assert.equal(nextRecurringOccurrence(monthly, [], '2027-02-01').due, '2027-02-28');
+  assert.equal(nextRecurringOccurrence(monthly, [], '2027-03-01').due, '2027-03-31');
+});
+
+test('project next action prefers a pinned pending task then falls back', () => {
+  const project = { nextTaskId: 'b' };
+  const tasks = [{ id: 'a' }, { id: 'b' }];
+  assert.equal(nextProjectTask(project, tasks).id, 'b');
+  assert.equal(nextProjectTask(project, [tasks[0], { ...tasks[1], completedAt: 'done' }]).id, 'a');
+});

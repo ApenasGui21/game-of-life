@@ -18,8 +18,9 @@
   </header>
   <main class="shell" id="screen" tabindex="-1"></main>
   <nav aria-label="Telas principais"><div class="nav-inner">
-    <a href="#status"><span aria-hidden="true">◇</span>Status</a>
+    <a href="#status"><span aria-hidden="true">◇</span>Perfil</a>
     <a href="#missions"><span aria-hidden="true">☷</span>Missões</a>
+    <a href="#projects"><span aria-hidden="true">▣</span>Projetos</a>
     <a href="#evolution"><span aria-hidden="true">↗</span>Evolução</a>
     <a href="#sleep"><span aria-hidden="true">☾</span>Sono</a>
     <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
@@ -47,17 +48,25 @@
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="mission-form">
       <div class="row"><h2 id="editor-title">Nova missão</h2><button type="button" class="soft" data-close="editor">Fechar</button></div>
-      <label>Nome<input name="name" maxlength="100" required placeholder="Ex. Correr 5 km"></label>
-      <label>Descrição <small>(opcional)</small><textarea name="description" maxlength="1000" rows="2"></textarea></label>
+      <label>Nome <span class="required-mark" aria-hidden="true">*</span><input name="name" maxlength="100" required placeholder="Ex. Correr 5 km"></label>
+      <label>Descrição<textarea name="description" maxlength="1000" rows="2"></textarea></label>
       <div class="form-grid">
-        <label id="due-field">Prazo <small>(opcional)</small><input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
-        <label>Recompensa<select name="missionXp" required></select></label>
+        <label id="due-field">Prazo<input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
+        <label>Recompensa <span class="required-mark" aria-hidden="true">*</span><select name="missionXp" required></select></label>
       </div>
-      <fieldset><legend>Atributos</legend><div class="choices" id="attribute-choices"></div></fieldset>
+      <fieldset><legend>Atributos <span class="required-mark" aria-hidden="true">*</span></legend><div class="choices" id="attribute-choices"></div></fieldset>
       <div id="subcategory-fields"></div>
-      <label id="fixed-editor-date" hidden>Data da atividade<input name="recordDay" type="date"></label>
+      <fieldset id="recurrence-fields" hidden><legend>Recorrência</legend>
+        <label>Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
+        <label>Frequência <span class="required-mark" aria-hidden="true">*</span><select name="recurrencePattern"></select></label>
+        <label id="recurrence-weekday">Dia da semana <span class="required-mark" aria-hidden="true">*</span><select name="recurrenceWeekday"></select></label>
+      </fieldset>
+      <label id="fixed-editor-date" hidden>Data da atividade <span class="required-mark" aria-hidden="true">*</span><input name="recordDay" type="date"></label>
+      <p class="required-legend"><span class="required-mark">*</span> = obrigatório</p>
       <p class="inline-error" id="form-error" role="alert"></p>
       <button id="save-mission" class="primary wide">Salvar missão</button>
+      <button id="undo-edited-mission" type="button" class="soft wide" hidden>Desfazer conclusão</button>
+      <button id="delete-edited-mission" type="button" class="soft danger wide" hidden>Excluir missão</button>
     </form>
   </dialog>
   <dialog id="quick" aria-labelledby="quick-title">

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { complete, day, deleteMission, fixedTimestamp, fresh, parseBackup,
   projectReady, recordDaily, recordFixed, reopen, summarize } from '../src/model.js';
-import { missions } from '../src/view.js';
+import { missions, projectsView } from '../src/view.js';
 
 const now = new Date(2026, 11, 9, 19);
 const template = { id: 'sleep', name: 'Dormir 8h', description: '', difficulty: 'easy',
@@ -34,7 +34,7 @@ test('fixed mission uses prior local calendar date and preserves subcategory', (
 test('project bonus is manual and task undo revokes it', () => {
   const initial = { ...fresh(), missions: [
     { ...mission, id: 'project', project: true, xp: 100 },
-    { ...mission, id: 'task', projectId: 'project', xp: 20 },
+    { ...mission, id: 'task', projectId: 'project', xp: 20, attrs: ['creativity'], subcategories: { creativity: 'Jogos' } },
   ] };
   assert.strictEqual(complete(initial, 'project', now.toISOString()), initial);
   const taskDone = complete(initial, 'task', now.toISOString());
@@ -42,6 +42,8 @@ test('project bonus is manual and task undo revokes it', () => {
   assert.equal(summarize(taskDone.missions).totals.general, 20);
   const projectDone = complete(taskDone, 'project', now.toISOString());
   assert.equal(summarize(projectDone.missions).totals.general, 120);
+  assert.equal(summarize(projectDone.missions).totals.creativity, 20);
+  assert.equal(summarize(projectDone.missions).totals.vitality, 100);
   assert.deepEqual(parseBackup(JSON.stringify(projectDone)), projectDone);
   assert.equal(summarize(reopen(projectDone, 'task').missions).totals.general, 0);
   assert.equal(deleteMission(projectDone, 'project').missions.length, 0);
@@ -64,5 +66,5 @@ test('random mission rotates through 122 options and credits five XP once per da
   assert.doesNotMatch(status(fresh()), /Próximas missões/);
   assert.match(missions(fresh(), 'random'), /Missão aleatória/);
   assert.doesNotMatch(missions(fresh(), 'deadline'), /Novo projeto|Nova diária/);
-  assert.match(missions(fresh(), 'projects'), /Novo projeto/);
+  assert.match(projectsView(fresh()), /Novo projeto/);
 });

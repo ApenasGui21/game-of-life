@@ -11,7 +11,7 @@ export const difficulties = {
   trivial: ['Muito fácil', 10], easy: ['Fácil', 25], medium: ['Média', 50],
   hard: ['Difícil', 100], epic: ['Épica', 250], legendary: ['Lendária', 500],
 };
-export const balance = { firstLevelCost: 150, growthPerLevel: 3, generalMultiplier: 3, dueSoonDays: 3 };
+export const balance = { firstLevelCost: 75, growthPerLevel: 5, generalMultiplier: 2.5, dueSoonDays: 3 };
 
 export const randomMissions = [
   ["exploration", "Use o Street View para andar um quarteirão numa cidade que você tem vontade de conhecer"],
@@ -142,9 +142,12 @@ export const journalEmotions = {
   happy: { label: 'Alegria', color: '#f7d36a' },
   calm: { label: 'Tranquilidade', color: '#74dcc5' },
   excited: { label: 'Animação', color: '#ffa866' },
-  proud: { label: 'Orgulho', color: '#c2a2ff' },
+  proud: { label: 'Orgulho', color: '#c2a2ff', retired: true },
   sad: { label: 'Tristeza', color: '#8caeff' },
   anxious: { label: 'Ansiedade', color: '#eda5d0' },
   frustrated: { label: 'Frustração', color: '#ff8d9a' },
   tired: { label: 'Cansaço', color: '#b7c4d4' },
+  indifferent: { label: 'Indiferença', color: '#a6a79c' },
+  angry: { label: 'Raiva', color: '#ff6e63' },
+  confused: { label: 'Confusão', color: '#b7a0ff' },
 };

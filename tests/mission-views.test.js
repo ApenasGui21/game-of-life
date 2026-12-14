@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { day, fresh, shift } from '../src/model.js';
-import { missions, status } from '../src/view.js';
+import { missions, status, projectsView } from '../src/view.js';
 
 test('views order deadlines and group uncompleted missions by each selected attribute', () => {
   const now = new Date();
@@ -18,13 +18,23 @@ test('views order deadlines and group uncompleted missions by each selected attr
     sample('Feita', null, ['strength'], true),
   ] };
   const ordered = missions(state, 'deadline', new Set(['done']));
-  const labels = [...ordered.matchAll(/<h3>(.*?)<\/h3>/g)].map(match => match[1]);
+  const labels = [...ordered.matchAll(/<h3>(?:<span[^>]*>✓<\/span> )?(.*?)<\/h3>/g)].map(match => match[1]);
   assert.deepEqual(labels, ['Futura próxima', 'Futura distante', 'Atraso recente', 'Atraso antigo', 'Livre', 'Feita']);
   assert.match(ordered, /data-group="done">/);
+  assert.match(ordered, /data-action="mission-type" data-id="planned" aria-pressed="true"/);
+  assert.match(ordered, /data-action="mission-visibility" data-id="all" aria-pressed="true"/);
+  assert.match(ordered, /class="status-divider"/);
+  assert.match(ordered, /mission-done-mark/);
+  assert.match(ordered, /Feita em: \d{2}\/\d{2}\/\d{2}</);
+  assert.doesNotMatch(ordered, /Desfazer conclusão/);
+  assert.doesNotMatch(missions(state, 'daily'), /Registro rápido/);
+  assert.match(ordered, /class="soft mission-pencil"/);
+  assert.doesNotMatch(ordered, /data-action="delete"/);
+  assert.doesNotMatch(missions(state, 'daily'), /data-action="mission-view"/);
   assert.doesNotMatch(ordered, /data-action="complete"[^>]*disabled/);
-  assert.doesNotMatch(missions(state, 'deadline', new Set(), 'open'), /<h3>Feita<\/h3>/);
+  assert.doesNotMatch(missions(state, 'deadline', new Set(), 'open'), / Feita<\/h3>/);
   const doneByCategory = missions(state, 'category', new Set(), 'completed');
-  assert.match(doneByCategory, /data-group="strength"[\s\S]*<h3>Feita<\/h3>/);
+  assert.match(doneByCategory, /data-group="strength"[\s\S]* Feita<\/h3>/);
   assert.doesNotMatch(doneByCategory, /<h3>Futura próxima<\/h3>/);
   const grouped = missions(state, 'category', new Set(['intelligence']));
   assert.equal((grouped.match(/<summary>/g) || []).length, 6);
@@ -49,6 +59,8 @@ test('today shows recurring and due items beneath attributes, and project gating
   assert.ok(html.indexOf('Atributos') < html.indexOf('Missões do dia'));
   assert.match(html, /Missão aleatória[\s\S]*Diária de teste[\s\S]*Entrega de hoje/);
   assert.doesNotMatch(html, /Outra data/);
-  assert.match(missions(state, 'projects'), /data-id="project" disabled>Concluir projeto/);
-  assert.doesNotMatch(missions(state, 'projects', new Set(), 'completed'), /Projeto de teste/);
+  assert.match(projectsView(state), /href="#projects\/project">/);
+  assert.match(projectsView(state, 'project'), /data-id="project" disabled>Concluir projeto/);
+  assert.doesNotMatch(missions(state), /Projeto de teste|data-id="projects"/);
+  assert.match(missions(state), /data-id="category" aria-pressed="true"/);
 });

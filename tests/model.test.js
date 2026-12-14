@@ -18,12 +18,14 @@ test('seven tracks have 100 globally unique titles and start at level one', () =
   for (const key of Object.keys(titles)) {
     assert.equal(titles[key].length, 100);
     assert.equal(progress(0, key).level, 1);
-    const factor = key === 'general' ? 3 : 1;
-    for (const [total, level, cost] of [[0, 1, 150], [150, 2, 153], [303, 3, 156]]) {
-      const p = progress(total * factor, key);
+    const thresholds = key === 'general'
+      ? [[0, 1, 188], [188, 2, 200], [388, 3, 213]]
+      : [[0, 1, 75], [75, 2, 80], [155, 3, 85]];
+    for (const [total, level, cost] of thresholds) {
+      const p = progress(total, key);
       assert.equal(p.level, level);
-      assert.equal(p.cost, cost * factor);
-      if (total) assert.equal(progress(total * factor - 1, key).level, level - 1);
+      assert.equal(p.cost, cost);
+      if (total) assert.equal(progress(total - 1, key).level, level - 1);
     }
     assert.equal(progress(1000000, key).level, 100);
   }
@@ -37,15 +39,15 @@ test('multi-attribute XP, multi-level gains, no double credit, and undo', () => 
   assert.equal(totals.exploration, 84);
   assert.equal(totals.charisma, 84);
   assert.equal(totals.intelligence, 0);
-  assert.equal(levels.length, 0);
+  assert.deepEqual(levels.map(({ key, level }) => [key, level]), [['general', 2], ['strength', 2], ['exploration', 2], ['charisma', 2]]);
   assert.deepEqual(reopen(done, 'test-mission'), initial);
   assert.equal(summarize(reopen(done, 'test-mission').missions).totals.general, 0);
 });
 test('filtered achievement history includes XP earned before the period', () => {
-  const a = { ...initial.missions[0], xp: 441, completedAt: when };
+  const a = { ...initial.missions[0], xp: 219, completedAt: when };
   const b = { ...a, id: 'later', xp: 10, completedAt: '2026-12-08T12:00:00.000Z' };
   assert.equal(summarize([b]).levels.length, 0);
-  assert.equal(summarize([b], [a]).levels.length, 4);
+  assert.equal(summarize([b], [a]).levels.length, 3);
 });
 test('backup round trip and rejection of duplicate IDs, invalid dates and attributes', () => {
   const done = complete(initial, 'test-mission', when);
@@ -80,10 +82,10 @@ test('attribute shares round up independently while overall XP stays exact', () 
 });
 
 test('progress paths preserve the starting bar, each intermediate level, and remaining XP', () => {
-  const { start, end, crossings } = progressPath(175, 1397, 'general');
+  const { start, end, crossings } = progressPath(175, 621, 'general');
   assert.equal(start.remaining, 175);
   assert.deepEqual(crossings.map(({ previous, next }) => [previous.level, previous.cost, next.level]),
-    [[1, 450, 2], [2, 459, 3], [3, 468, 4]]);
+    [[1, 188, 2], [2, 200, 3], [3, 213, 4]]);
   assert.equal(end.remaining, 20);
   assert.equal(progressPath(90, 99, 'strength').crossings.length, 0);
   assert.equal(progressPath(0, 1000000, 'strength').crossings.length, 99);

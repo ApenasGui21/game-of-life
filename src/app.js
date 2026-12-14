@@ -1,7 +1,7 @@
 import { attributes, missionXpOptions, journalEmotions } from './config.js';
-import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, trackName } from './model.js';
+import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, trackName } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
-import { status, missions, evolution, fixedList, escape, sleepView, journalView } from './view.js';
+import { status, missions, evolution, fixedList, escape, sleepView, journalView, projectsView } from './view.js';
 
 const $ = selector => document.querySelector(selector);
 const screen = $('#screen');
@@ -12,12 +12,13 @@ let editorMode = 'mission';
 let taskParent = null;
 const form = $('#mission-form');
 const settings = $('#settings');
-const views = { status, missions, evolution, sleep: sleepView, journal: journalView };
+const views = { status, missions, evolution, sleep: sleepView, journal: journalView, projects: projectsView };
 let state;
 let editing = null;
-let missionView = 'deadline';
+let missionView = 'category';
+let plannedView = 'category';
 let missionVisibility = 'all';
-const collapsedGroups = new Set(['done', 'done-daily', 'done-random']);
+const collapsedGroups = new Set(['done', 'done-daily', 'done-random', 'done-recurring']);
 let period = 'all';
 let showAttributeDescriptions = false;
 const opened = new Date();
@@ -36,6 +37,7 @@ let statusRender = 0;
 
 function currentView() {
   const hash = location.hash.slice(1);
+  if (hash.startsWith('projects/')) return 'projects';
   return Object.hasOwn(views, hash) ? hash : 'status';
 }
 
@@ -50,7 +52,13 @@ function render() {
     screen.innerHTML = view === 'missions' ? missions(state, missionView, collapsedGroups, missionVisibility)
       : view === 'sleep' ? sleepView(state, sleepFilter, sleepDate)
       : view === 'journal' ? journalView(state, journalFilter)
+      : view === 'projects' ? projectsView(state, location.hash.split('/')[1])
       : view === 'status' ? status(state, showAttributeDescriptions) : views[view](state, period);
+    if (view === 'sleep') {
+      for (const wheel of screen.querySelectorAll('[data-wheel]')) {
+        setWheelValue(wheel, Number(wheel.getAttribute('aria-valuenow')));
+      }
+    }
     if (view === 'status') void animateStatus(summarize(state.missions).totals, version);
   } else {
     screen.innerHTML = '<h1>Progresso indisponível</h1><p class="card empty">Confira o acesso ao armazenamento do navegador ou restaure um backup em Configurações.</p>';
@@ -139,12 +147,12 @@ function setupSubcategoryFields(mission, parent) {
     const selected = mission?.subcategories?.[key] ?? parent?.subcategories?.[key];
     const options = [...new Set([...(state.subcategories?.[key] ?? []), ...(selected ? [selected] : [])])];
     return `<div class="subcategory-field" data-subcategory="${key}">
-      <label>Subcategoria de ${attr.name} <small>(opcional)</small>
+      <label>Subcategoria de <span class="subcategory-attribute" style="--tone:${attr.color}"><span aria-hidden="true">${attr.icon}</span> ${attr.name}</span>
         <select><option value="">Sem subcategoria</option>${options.map(label =>
           `<option value="${escape(label)}"${selected === label ? ' selected' : ''}>${escape(label)}</option>`).join('')}</select>
       </label>
-      <details><summary>＋ Nova subcategoria</summary>
-        <label>Nome<input type="text" maxlength="60" placeholder="Ex. Inglês"></label>
+      <details class="subcategory-create"><summary>＋ Nova subcategoria</summary>
+        <div class="subcategory-input"><input type="text" maxlength="60" aria-label="Nova subcategoria de ${attr.name}" placeholder="Ex. Inglês"></div>
       </details>
     </div>`;
   }).join('');
@@ -155,16 +163,46 @@ form.addEventListener('change', event => {
   if (event.target.name === 'attrs') syncSubcategoryFields();
 });
 
+const recurrencePattern = form.elements.recurrencePattern;
+recurrencePattern.innerHTML = Object.entries(recurrenceLabels).map(([key, label]) =>
+  `<option value="${key}">${label}</option>`).join('');
+const weekdays = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+form.elements.recurrenceWeekday.innerHTML = weekdays.map((name, index) =>
+  `<option value="${index}">${name}</option>`).join('');
+function syncRecurrenceFields() {
+  $('#recurrence-weekday').hidden = recurrencePattern.value !== 'weekly';
+  form.elements.recurrenceWeekday.required = !$('#recurrence-fields').hidden && recurrencePattern.value === 'weekly';
+}
+recurrencePattern.addEventListener('change', syncRecurrenceFields);
+
 function openEditor(mission, { mode = 'mission', fixedCategory, parent } = {}) {
   if (!state) return;
   editorMode = mode;
   taskParent = parent?.id ?? mission?.projectId ?? null;
   editing = mission?.id ?? null;
+  const undoButton = $('#undo-edited-mission');
+  const completionId = mode === 'daily' && mission ? dailyEntryId(mission.id, day()) : editing;
+  undoButton.dataset.id = completionId ?? '';
+  undoButton.hidden = !state.missions.some(item => item.id === completionId && item.completedAt);
+  const deleteButton = $('#delete-edited-mission');
+  deleteButton.hidden = !editing;
+  deleteButton.textContent = {
+    daily: 'Cancelar diária', recurring: 'Encerrar série', project: 'Excluir projeto', task: 'Excluir tarefa',
+  }[mode] ?? 'Excluir missão';
   const dated = mode === 'fixed';
-  const labels = { mission: 'missão', fixed: 'missão fixa', daily: 'diária', project: 'projeto', task: 'tarefa' };
+  const labels = { mission: 'missão', fixed: 'missão fixa', daily: 'diária', recurring: 'recorrente', project: 'projeto', task: 'tarefa' };
   form.reset();
-  $('#due-field').hidden = dated || mode === 'daily' || Boolean(mission?.quick);
+  const recurring = mode === 'recurring';
+  $('#due-field').hidden = dated || mode === 'daily' || recurring || Boolean(mission?.quick);
+  $('#recurrence-fields').hidden = !recurring;
+  form.elements.recurrenceStart.required = recurring;
+  recurrencePattern.required = recurring;
+  form.elements.recurrenceStart.value = mission?.recurrence?.start ?? day();
+  recurrencePattern.value = mission?.recurrence?.pattern ?? 'weekly';
+  form.elements.recurrenceWeekday.value = String(mission?.recurrence?.weekday ?? new Date().getDay());
+  syncRecurrenceFields();
   $('#fixed-editor-date').hidden = !dated;
+  form.elements.recordDay.required = dated;
   form.elements.recordDay.max = day();
   form.elements.recordDay.value = quickDate.value || day();
   const reward = mission?.xp ?? 25;
@@ -180,8 +218,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent } = {}) {
   form.elements.name.value = mission?.name || '';
   form.elements.description.value = mission?.description || '';
   form.elements.due.value = mission?.due || '';
-  const lockAttributes = Boolean(mission?.completedAt || taskParent ||
-    (mission?.project && state.missions.some(item => item.projectId === mission.id)));
+  const lockAttributes = Boolean(mission?.completedAt);
   for (const input of form.querySelectorAll('[name="attrs"]')) {
     input.checked = Boolean((mission?.attrs ?? parent?.attrs)?.includes(input.value) || input.value === fixedCategory);
     input.disabled = lockAttributes;
@@ -213,6 +250,10 @@ form.addEventListener('submit', event => {
   const parentId = taskParent;
   const xp = Number(form.elements.missionXp.value);
   const draft = { ...details, difficulty, attrs, xp };
+  const rule = mode === 'recurring' ? {
+    start: form.elements.recurrenceStart.value, pattern: recurrencePattern.value,
+    weekday: Number(form.elements.recurrenceWeekday.value),
+  } : null;
   if (mode === 'fixed') {
     const date = form.elements.recordDay.value;
     void perform(() => saveFixed(crypto.randomUUID(), draft, editor, date));
@@ -221,19 +262,21 @@ form.addEventListener('submit', event => {
   void perform(async () => {
     await save(current => {
       const next = withSubcategories(current, details.subcategories);
-      if (mode === 'daily') {
-        const templates = current.dailyMissions ?? [];
-        if (id && !templates.some(item => item.id === id)) throw new Error('Esta diária já foi cancelada.');
+      if (mode === 'daily' || mode === 'recurring') {
+        const key = mode === 'daily' ? 'dailyMissions' : 'recurringMissions';
+        const templates = current[key] ?? [];
+        if (id && !templates.some(item => item.id === id)) throw new Error('Esta série já foi encerrada.');
         const { name, description, subcategories, difficulty, attrs, xp } = draft;
-        const template = { id: id ?? crypto.randomUUID(), name, description, subcategories, difficulty, attrs, xp };
-        return { ...next, dailyMissions: id ? templates.map(item => item.id === id ? template : item) : [...templates, template] };
+        const template = { id: id ?? crypto.randomUUID(), name, description, subcategories, difficulty, attrs, xp,
+          ...(rule ? { recurrence: validateRecurrence(rule) } : {}) };
+        return { ...next, [key]: id ? templates.map(item => item.id === id ? template : item) : [...templates, template] };
       }
       if (!id) {
         const parent = current.missions.find(item => item.id === parentId && item.project);
         if (parentId && (!parent || parent.completedAt)) throw new Error('O projeto não está disponível para novas tarefas.');
         return { ...next, missions: [...current.missions, {
           ...draft, ...(mode === 'project' ? { project: true } : {}),
-          ...(parent ? { projectId: parent.id, attrs: parent.attrs } : {}),
+          ...(parent ? { projectId: parent.id } : {}),
           id: crypto.randomUUID(), createdAt: new Date().toISOString(), completedAt: null,
         }] };
       }
@@ -242,8 +285,6 @@ form.addEventListener('submit', event => {
       if (!original.completedAt && form.elements.missionXp.disabled) {
         throw new Error('A missão foi reaberta. Abra a edição novamente.');
       }
-      const keepAttributes = original.projectId || (original.project && current.missions.some(item => item.projectId === id));
-      if (keepAttributes && original.attrs.join() !== attrs.join()) throw new Error('Os atributos do projeto mudaram. Abra a edição novamente.');
       const changes = original.completedAt ? details : { ...draft, difficulty: original.difficulty };
       return { ...next, missions: current.missions.map(item => item.id === id ? { ...item, ...changes } : item) };
     });
@@ -376,10 +417,7 @@ const journalEditor = $('#journal-editor');
 const journalForm = $('#journal-form');
 const journalChoices = $('#journal-emotions');
 let journalDate;
-journalChoices.innerHTML = Object.entries(journalEmotions).map(([key, emotion]) =>
-  `<label class="choice" style="--tone:${emotion.color}">
-    <input type="checkbox" name="emotion" value="${key}"><span>${emotion.label}</span>
-  </label>`).join('');
+
 
 function limitJournalEmotions() {
   const boxes = [...journalChoices.querySelectorAll('input')];
@@ -395,9 +433,12 @@ function openJournalDay(date) {
   journalForm.elements.newMarkers.value = '';
   $('#journal-marker-choices').innerHTML = journalMarkerNames(state).map(name =>
     `<label class="choice"><input type="checkbox" name="marker" value="${escape(name)}"${entry?.markers?.includes(name) ? ' checked' : ''}><span>${escape(name)}</span></label>`).join('');
-  for (const input of journalChoices.querySelectorAll('input')) {
-    input.checked = entry?.emotions.includes(input.value) ?? false;
-  }
+  const selectedEmotions = entry?.emotions ?? [];
+  journalChoices.innerHTML = Object.entries(journalEmotions)
+    .filter(([key, emotion]) => !emotion.retired || selectedEmotions.includes(key))
+    .map(([key, emotion]) => `<label class="choice" style="--tone:${emotion.color}">
+      <input type="checkbox" name="emotion" value="${key}"${selectedEmotions.includes(key) ? ' checked' : ''}><span>${emotion.label}</span>
+    </label>`).join('');
   limitJournalEmotions();
   const summary = journalActivity(state.missions).get(date) ?? { count: 0, xp: 0 };
   $('#journal-title').textContent = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(fromDay(date));
@@ -432,9 +473,41 @@ journalForm.addEventListener('submit', event => {
   });
 });
 
+function updateWheel(wheel) {
+  const height = wheel.firstElementChild.offsetHeight;
+  if (!height) return;
+  const value = Math.max(0, Math.min(wheel.childElementCount - 1, Math.round(wheel.scrollTop / height)));
+  const previous = Number(wheel.getAttribute('aria-valuenow'));
+  wheel.children[previous]?.classList.remove('selected');
+  wheel.children[value].classList.add('selected');
+  wheel.setAttribute('aria-valuenow', value);
+  wheel.closest('.sleep-picker').querySelector('input').value = value;
+}
+
+function setWheelValue(wheel, value) {
+  wheel.scrollTop = value * wheel.firstElementChild.offsetHeight;
+  updateWheel(wheel);
+}
+
+screen.addEventListener('scroll', event => {
+  if (event.target.matches?.('[data-wheel]')) updateWheel(event.target);
+}, true);
+screen.addEventListener('keydown', event => {
+  const wheel = event.target.closest('[data-wheel]');
+  if (!wheel) return;
+  const current = Number(wheel.getAttribute('aria-valuenow'));
+  const max = wheel.childElementCount - 1;
+  const values = { ArrowUp: current - 1, ArrowDown: current + 1,
+    PageUp: current - 5, PageDown: current + 5, Home: 0, End: max };
+  if (!Object.hasOwn(values, event.key)) return;
+  event.preventDefault();
+  setWheelValue(wheel, Math.max(0, Math.min(max, values[event.key])));
+});
+
 screen.addEventListener('submit', event => {
   if (event.target.id !== 'sleep-entry' && event.target.id !== 'sleep-settings') return;
   event.preventDefault();
+  for (const wheel of event.target.querySelectorAll('[data-wheel]')) updateWheel(wheel);
   const values = new FormData(event.target);
   if (event.target.id === 'sleep-entry') {
     const entry = { date: values.get('date'), mood: values.get('mood'),
@@ -500,13 +573,7 @@ screen.addEventListener('change', event => {
     document.getElementById(id)?.focus({ preventScroll: true });
     return;
   }
-  if (id !== 'mission-visibility') return;
-  missionVisibility = event.target.value;
-  if (missionVisibility === 'completed') {
-    for (const key of ['done', 'done-daily', 'done-random', 'projects']) collapsedGroups.delete(key);
-  }
-  render();
-  $('#mission-visibility').focus({ preventScroll: true });
+
 });
 
 screen.addEventListener('toggle', event => {
@@ -517,6 +584,14 @@ screen.addEventListener('toggle', event => {
 }, true);
 
 screen.addEventListener('click', event => {
+  const wheelOption = event.target.closest('[data-wheel-value]');
+  if (wheelOption) {
+    const wheel = wheelOption.closest('[data-wheel]');
+    wheel.focus({ preventScroll: true });
+    setWheelValue(wheel, Number(wheelOption.dataset.wheelValue));
+    return;
+  }
+
   const button = event.target.closest('[data-action]');
   if (!button || !state) return;
   const { action, id } = button.dataset;
@@ -540,22 +615,24 @@ screen.addEventListener('click', event => {
     render();
     screen.querySelector('[data-action="sleep-period"][aria-pressed="true"]')?.focus({ preventScroll: true });
   }
-  if (action === 'sleep-edit') {
-    sleepDate = id;
-    render();
-    $('#sleep-date').focus();
-  }
   if (action === 'sleep-delete') {
     chooseConfirmation('Remover registro de sono?', 'O registro e o XP associado serão removidos.', async () => {
       await save(current => deleteMission(current, 'sleep:' + id));
       notify('Registro removido');
     });
   }
-  if (action === 'mission-view' || action === 'period') {
-    if (action === 'mission-view') missionView = id;
-    else period = id;
+  if (['mission-type', 'mission-view', 'mission-visibility', 'period'].includes(action)) {
+    if (action === 'mission-type') missionView = id === 'planned' ? plannedView : id;
+    if (action === 'mission-view') missionView = plannedView = id;
+    if (action === 'period') period = id;
+    if (action === 'mission-visibility') {
+      missionVisibility = id;
+      if (id === 'completed') {
+        for (const key of ['done', 'done-daily', 'done-random', 'done-recurring']) collapsedGroups.delete(key);
+      }
+    }
     render();
-    screen.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    screen.querySelector('[data-action="' + action + '"][aria-pressed="true"]')?.focus({ preventScroll: true });
   }
   if (action === 'quick') {
     quickDate.max = day();
@@ -566,21 +643,33 @@ screen.addEventListener('click', event => {
   if (action === 'new') openEditor();
   if (action === 'new-project') openEditor(null, { mode: 'project' });
   if (action === 'new-task' && mission?.project) openEditor(null, { mode: 'task', parent: mission });
+  if (action === 'pin-task' && mission?.projectId && !mission.completedAt) {
+    void perform(async () => {
+      await save(current => {
+        const task = current.missions.find(item => item.id === id && item.projectId && !item.completedAt);
+        if (!task) return current;
+        return { ...current, missions: current.missions.map(item =>
+          item.id === task.projectId && !item.completedAt ? { ...item, nextTaskId: id } : item) };
+      });
+      notify('Próxima ação fixada');
+    });
+  }
+  if (action === 'new-recurring') openEditor(null, { mode: 'recurring' });
+  const recurring = (state.recurringMissions ?? []).find(item => item.id === id);
+  if (action === 'edit-recurring' && recurring) openEditor(recurring, { mode: 'recurring' });
+  if (action === 'complete-recurring') {
+    void perform(async () => {
+      const result = await save(current => recordRecurring(current, id), { completion: true });
+      if (result.next === result.previous) { render(); return; }
+      await reward(result.next.missions.find(item => item.id === id), result.previous, result.next);
+    });
+  }
   if (action === 'new-daily') openEditor(null, { mode: 'daily' });
   if (action === 'edit' && mission) {
     openEditor(mission, { mode: mission.project ? 'project' : mission.projectId ? 'task' : 'mission' });
   }
   const daily = (state.dailyMissions ?? []).find(item => item.id === id);
   if (action === 'edit-daily' && daily) openEditor(daily, { mode: 'daily' });
-  if (action === 'delete-daily' && daily) {
-    chooseConfirmation('Cancelar diária?', 'Ela sai da lista dos próximos dias. O XP das conclusões anteriores fica salvo.', async () => {
-      await save(current => ({
-        ...current, dailyMissions: (current.dailyMissions ?? []).filter(item => item.id !== id),
-        ...(current.sleepSettings?.dailyId === id ? { sleepSettings: { ...current.sleepSettings, dailyId: '' } } : {}),
-      }));
-      notify('Diária cancelada');
-    });
-  }
   if (action === 'complete-random') {
     const now = new Date();
     if (id !== randomMission(day(now)).id) { render(); return; }
@@ -608,24 +697,51 @@ screen.addEventListener('click', event => {
       await reward(updated, result.previous, result.next);
     });
   }
-  if (action === 'reopen' && mission) {
-    chooseConfirmation('Desfazer conclusão?', mission.quick ?
-      'O registro sai do histórico e o XP é revertido. A missão fixa continua disponível.' :
-      mission.projectId ? 'A tarefa volta a ficar pendente. O XP dela e o bônus do projeto, se recebido, são revertidos.' :
-      'A missão volta para a lista e o XP recebido é revertido.', async () => {
-      await save(current => reopen(current, id));
-      notify('Conclusão desfeita');
+});
+
+$('#undo-edited-mission').addEventListener('click', event => {
+  const id = event.currentTarget.dataset.id;
+  const mission = state?.missions.find(item => item.id === id && item.completedAt);
+  if (!mission) return;
+  chooseConfirmation('Desfazer conclusão?', mission.quick ?
+    'O registro sai do histórico e o XP é revertido.' :
+    mission.projectId ? 'A tarefa volta a ficar pendente. O XP dela e o bônus do projeto, se recebido, são revertidos.' :
+    'A conclusão e o XP recebido serão revertidos.', async () => {
+    await save(current => reopen(current, id));
+    editor.close();
+    notify('Conclusão desfeita');
+  });
+});
+
+$('#delete-edited-mission').addEventListener('click', () => {
+  const id = editing;
+  if (!id || !state) return;
+  const mode = editorMode;
+  const seriesKey = { daily: 'dailyMissions', recurring: 'recurringMissions' }[mode];
+  if (seriesKey) {
+    const label = mode === 'daily' ? 'Cancelar diária' : 'Encerrar série';
+    chooseConfirmation(label + '?', 'As futuras ocorrências serão removidas e o XP já ganho ficará salvo.', async () => {
+      await save(current => ({
+        ...current, [seriesKey]: (current[seriesKey] ?? []).filter(item => item.id !== id),
+        ...(mode === 'daily' && current.sleepSettings?.dailyId === id
+          ? { sleepSettings: { ...current.sleepSettings, dailyId: '' } } : {}),
+      }));
+      editor.close();
+      notify(mode === 'daily' ? 'Diária cancelada' : 'Série encerrada');
     });
+    return;
   }
-  if (action === 'delete' && mission) {
-    chooseConfirmation(mission.project ? 'Excluir projeto?' : 'Excluir missão?', mission.project
-      ? 'O projeto, suas tarefas e o XP recebido por eles serão removidos.'
-      : mission.projectId ? 'A tarefa será removida. O XP dela e o bônus do projeto, se recebido, são revertidos.'
-      : 'A missão será removida. Qualquer XP recebido por ela será revertido.', async () => {
-      await save(current => deleteMission(current, id));
-      notify('Missão excluída');
-    });
-  }
+  const mission = state.missions.find(item => item.id === id);
+  if (!mission) return;
+  const label = mission.project ? 'projeto' : mission.projectId ? 'tarefa' : 'missão';
+  const copy = mission.project ? 'O projeto, suas tarefas e o XP recebido por eles serão removidos.'
+    : mission.projectId ? 'A tarefa será removida. O XP dela e o bônus do projeto, se recebido, são revertidos.'
+    : 'A missão será removida. Qualquer XP recebido por ela será revertido.';
+  chooseConfirmation('Excluir ' + label + '?', copy, async () => {
+    await save(current => deleteMission(current, id));
+    editor.close();
+    notify(mission.project ? 'Projeto excluído' : mission.projectId ? 'Tarefa excluída' : 'Missão excluída');
+  });
 });
 
 document.addEventListener('click', event => {

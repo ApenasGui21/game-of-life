@@ -112,15 +112,77 @@ export function recordRandom(state, now = new Date()) {
   }] };
 }
 
+export const recurrenceLabels = {
+  weekly: 'Semanal, no dia escolhido',
+  fortnight: 'A cada 15 dias',
+  monthly: 'Mensal, no dia da data inicial',
+  first: 'No primeiro dia do mês',
+};
+
+export function nextRecurringOccurrence(template, missions, today = day()) {
+  const { start, pattern, weekday } = template.recurrence;
+  const anchor = fromDay(start);
+  const todayDate = fromDay(today);
+  let due;
+  let advance;
+  if (pattern === 'weekly' || pattern === 'fortnight') {
+    const interval = pattern === 'weekly' ? 7 : 15;
+    const first = pattern === 'weekly' ? shift(anchor, (weekday - anchor.getDay() + 7) % 7) : anchor;
+    const serial = value => Date.parse(value + 'T00:00:00Z') / 86400000;
+    const steps = Math.max(0, Math.ceil((serial(today) - serial(day(first))) / interval));
+    due = shift(first, steps * interval);
+    advance = date => shift(date, interval);
+  } else {
+    const dayOfMonth = pattern === 'first' ? 1 : anchor.getDate();
+    const inMonth = (year, month) =>
+      new Date(year, month, Math.min(dayOfMonth, new Date(year, month + 1, 0).getDate()));
+    advance = date => inMonth(date.getFullYear(), date.getMonth() + 1);
+    const earliest = todayDate > anchor ? todayDate : anchor;
+    due = inMonth(earliest.getFullYear(), earliest.getMonth());
+    if (due < earliest) due = advance(due);
+  }
+  const completed = new Set(missions.filter(item => item.completedAt).map(item => item.id));
+  const occurrenceId = () => 'recurring:' + template.id + ':' + day(due);
+  while (completed.has(occurrenceId())) due = advance(due);
+  return { ...template, id: occurrenceId(), seriesId: template.id, due: day(due), completedAt: null };
+}
+
+export function recordRecurring(state, id, now = new Date()) {
+  const date = day(now);
+  for (const template of state.recurringMissions ?? []) {
+    const item = nextRecurringOccurrence(template, state.missions, date);
+    if (item.id !== id || item.due !== date) continue;
+    const { recurrence, seriesId, ...mission } = item;
+    const timestamp = now.toISOString();
+    return { ...state, missions: [...state.missions, { ...mission, quick: true,
+      createdAt: timestamp, completedAt: timestamp }] };
+  }
+  return state;
+}
+
+export function nextProjectTask(project, tasks) {
+  return tasks.find(task => task.id === project.nextTaskId && !task.completedAt) ??
+    tasks.find(task => !task.completedAt);
+}
+
+export function validateRecurrence(rule) {
+  if (!rule || !rule.start || !validDue(rule.start) || !Object.hasOwn(recurrenceLabels, rule.pattern) ||
+      (rule.pattern === 'weekly' && (!Number.isInteger(rule.weekday) || rule.weekday < 0 || rule.weekday > 6))) {
+    throw new Error('Escolha uma data inicial e uma frequência válidas.');
+  }
+  return { start: rule.start, pattern: rule.pattern, ...(rule.pattern === 'weekly' ? { weekday: rule.weekday } : {}) };
+}
+
 export function progress(xp, key) {
   let level = 1;
   let remaining = xp;
   const multiplier = key === 'general' ? balance.generalMultiplier : 1;
-  let cost = balance.firstLevelCost * multiplier;
+  const costAt = current => Math.ceil((balance.firstLevelCost + balance.growthPerLevel * (current - 1)) * multiplier);
+  let cost = costAt(level);
   while (remaining >= cost && level < titles[key].length) {
     remaining -= cost;
     level++;
-    cost += balance.growthPerLevel * multiplier;
+    cost = costAt(level);
   }
   const max = level === titles[key].length;
   return { xp, level, title: titles[key][level - 1], remaining, cost, max };
@@ -301,7 +363,7 @@ export function parseBackup(raw) {
       ...(item.quick ? { quick: true } : {}),
       ...(sleep ? { sleep } : {}),
       ...(Object.keys(subcategories).length ? { subcategories } : {}),
-      ...(item.project === true ? { project: true } : {}),
+      ...(item.project === true ? { project: true, ...(typeof item.nextTaskId === 'string' ? { nextTaskId: item.nextTaskId } : {}) } : {}),
       ...(typeof item.projectId === 'string' ? { projectId: item.projectId } : {}) };
   };
   const ids = new Set();
@@ -311,7 +373,7 @@ export function parseBackup(raw) {
   for (const item of missions) {
     if (!item.projectId) continue;
     const parent = projects.get(item.projectId);
-    if (item.project || item.quick || !parent || parent.attrs.join() !== item.attrs.join()) {
+    if (item.project || item.quick || !parent) {
       throw new Error('O backup contém uma tarefa de projeto incompatível.');
     }
   }
@@ -320,7 +382,7 @@ export function parseBackup(raw) {
       throw new Error('O backup contém um projeto concluído com tarefas pendentes.');
     }
   }
-  for (const key of ['fixedMissions', 'dailyMissions']) {
+  for (const key of ['fixedMissions', 'dailyMissions', 'recurringMissions']) {
     if (data[key] === undefined) continue;
     if (!Array.isArray(data[key])) throw new Error('Lista de modelos inválida.');
     const templateIds = new Set();
@@ -328,7 +390,8 @@ export function parseBackup(raw) {
       const { id, name, description, difficulty, xp, attrs, subcategories } = readMission({
         ...item, due: '', createdAt: '2000-01-01T00:00:00.000Z', completedAt: null, quick: undefined,
       }, templateIds);
-      return { id, name, description, difficulty, xp, attrs, ...(subcategories ? { subcategories } : {}) };
+      return { id, name, description, difficulty, xp, attrs, ...(subcategories ? { subcategories } : {}),
+        ...(key === 'recurringMissions' ? { recurrence: validateRecurrence(item.recurrence) } : {}) };
     });
   }
   if (data.subcategories !== undefined) {

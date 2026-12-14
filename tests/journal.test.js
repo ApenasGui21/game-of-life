@@ -33,7 +33,7 @@ test('journal markers are reusable, mark the calendar, filter notes and survive 
   assert.deepEqual(other.journal['2026-12-08'].markers, ['Jogar', 'Academia']);
   assert.deepEqual(parseBackup(JSON.stringify(other)), other);
   const html = journalView(other, { month: '2026-12', marker: 'Jogar' }, now);
-  assert.match(html, /journal-note-mark" aria-hidden="true">\*\*/);
+  assert.match(html, /journal-note-mark" aria-hidden="true">\*<\/span>9<span class="journal-note-mark" aria-hidden="true">\*/);
   assert.match(html, /8\/dez/);
   assert.match(html, /Joguei com amigos/);
   assert.doesNotMatch(html, /Treinei cedo/);

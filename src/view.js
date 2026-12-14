@@ -1,16 +1,17 @@
 import { attributes, journalEmotions } from './config.js';
-import { dailyCompleted, journalActivity, journalMarkerNames, sleepMoods, sleepSettings, projectReady, randomMission, day, fromDay, monday, periodStart, progress, shift, summarize, trackName } from './model.js';
+import { dailyCompleted, dailyEntryId, journalActivity, journalMarkerNames, sleepMoods, sleepSettings, projectReady, nextProjectTask, nextRecurringOccurrence, recurrenceLabels, randomMission, day, fromDay, monday, periodStart, progress, shift, summarize, trackName } from './model.js';
 
 export const escape = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
 const num = new Intl.NumberFormat('pt-BR');
 const short = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
+const completionDate = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
 const full = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const xp = value => num.format(value) + ' XP';
 function tag(key, subcategory) {
   const { name, icon, color } = attributes[key];
-  return `<span class="tag" style="--tone:${color}"><span aria-hidden="true">${icon}</span> ${name}${subcategory ? ' · ' + escape(subcategory) : ''}</span>`;
+  return `<span class="tag" style="--tone:${color}"><span aria-hidden="true">${icon}</span> ${name}${subcategory ? ' <span class="tag-subcategory">· ' + escape(subcategory) + '</span>' : ''}</span>`;
 }
 function bar(p, key) {
   const value = p.max ? p.cost : p.remaining;
@@ -18,26 +19,45 @@ function bar(p, key) {
     <div class="bar-info"><span>${p.max ? xp(p.xp) : xp(p.remaining) + ' / ' + xp(p.cost)}</span>
     ${p.max ? '<span>Nível máximo</span>' : ''}</div>`;
 }
+const divider = '<div class="status-divider" aria-hidden="true"><span>◆</span></div>';
+function editPencil(action, id, label = 'Editar missão') {
+  return `<button class="soft mission-pencil" data-action="${action}" data-id="${escape(id)}"
+    aria-label="${label}" title="${label}"><span aria-hidden="true">✎</span></button>`;
+}
+function missionHeading(mission, completedAt = mission.completedAt, editor = '', actions = '') {
+  const date = completedAt
+    ? 'Feita em: ' + completionDate.format(new Date(completedAt))
+    : mission.due ? 'Prazo ' + short.format(fromDay(mission.due)) : '';
+  return `<div class="row mission-heading"><div class="mission-identity">
+    <h3>${completedAt ? '<span class="mission-done-mark" aria-label="Concluída">✓</span> ' : ''}${escape(mission.name)}</h3>
+    <div class="tags">${mission.attrs.map(key => tag(key, mission.subcategories?.[key])).join('')}</div>
+    ${mission.description ? `<p class="description muted">${escape(mission.description)}</p>` : ''}
+    ${actions}
+    </div><div class="mission-reward${completedAt ? ' mission-reward-done' : ''}">
+      <strong class="xp">+${xp(mission.xp)}</strong>
+      ${date ? `<small>${date}</small>` : ''}
+      ${editor}
+    </div></div>`;
+}
+
 function missionCard(mission, ready = true) {
   const done = Boolean(mission.completedAt);
   const id = escape(mission.id);
   const meta = [
-    mission.id.startsWith('daily:') ? 'Diária' : mission.id.startsWith('random:') ? 'Aleatória'
+    mission.id.startsWith('recurring:') ? 'Recorrente' : mission.id.startsWith('daily:') ? 'Diária' : mission.id.startsWith('random:') ? 'Aleatória'
       : mission.quick ? 'Registro rápido' : mission.project ? 'Bônus do projeto'
       : mission.projectId ? 'Tarefa do projeto' : '',
-    mission.due ? 'Prazo ' + short.format(fromDay(mission.due)) : '',
-    done ? 'Concluída em ' + full.format(new Date(mission.completedAt)) : '',
+    mission.recurrence ? recurrenceLabels[mission.recurrence.pattern] : '',
   ].filter(Boolean);
+  const editor = mission.seriesId ? editPencil('edit-recurring', mission.seriesId, 'Editar série')
+    : editPencil('edit', mission.id);
+  const complete = mission.seriesId
+    ? `<button class="primary" data-action="complete-recurring" data-id="${id}"${mission.due !== day() ? ' disabled' : ''}>✓ Concluir</button>`
+    : `<button class="primary" data-action="complete" data-id="${id}"${!ready ? ' disabled' : ''}>${mission.project ? 'Concluir projeto' : '✓ Concluir'}</button>`;
   return `<article class="card mission">
-    <div class="row"><h3>${escape(mission.name)}</h3><strong class="xp">+${xp(mission.xp)}</strong></div>
-    ${mission.description ? `<p class="description muted">${escape(mission.description)}</p>` : ''}
-    <div class="tags">${mission.attrs.map(key => tag(key, mission.subcategories?.[key])).join('')}</div>
-    ${meta.length ? `<p class="meta">${meta.join(' · ')}</p>` : ''}
-    <div class="row mission-actions">
-      <button class="${done ? 'soft' : 'primary'}" data-action="${done ? 'reopen' : 'complete'}" data-id="${id}"${!done && !ready ? ' disabled' : ''}>${done ? 'Desfazer conclusão' : mission.project ? 'Concluir projeto' : '✓ Concluir'}</button>
-      <div class="actions"><button class="soft" data-action="edit" data-id="${id}">Editar</button>
-      <button class="soft danger" data-action="delete" data-id="${id}">Excluir</button></div>
-    </div>
+    ${missionHeading(mission, mission.completedAt, editor,
+      (meta.length ? `<p class="meta">${meta.join(' · ')}</p>` : '') +
+      (done ? '' : `<div class="row mission-actions">${complete}</div>`))}
   </article>`;
 }
 export function fixedList(templates, category) {
@@ -53,7 +73,7 @@ export function status(state, showDescriptions = false) {
   const { completed, totals } = summarize(state.missions);
   const general = progress(totals.general, 'general');
   return `<section class="hero card" aria-labelledby="player-title">
-    <div class="row"><div><p class="eyebrow">STATUS DO JOGADOR</p>
+    <div class="row"><div><p class="eyebrow">PERFIL DO JOGADOR</p>
     <h1 id="player-title">${escape(state.player)}</h1></div>
     <span class="level-orb" aria-label="Nível ${general.level}">${general.level}<small>NÍVEL</small></span></div>
     <p class="rank">${general.title}</p>
@@ -74,13 +94,32 @@ export function status(state, showDescriptions = false) {
       <p class="attribute-description"${showDescriptions ? '' : ' hidden'}>${attr.description}</p>
       ${bar(p, key)}</article>`;
   }).join('')}</div>
-  ${missionsToday(state)}`;
+  ${divider}
+  ${missionsToday(state)}
+  ${divider}
+  ${completedToday(state, completed)}`;
+}
+
+function completedToday(state, completed, today = day()) {
+  const entries = completed.filter(item => (item.sleep?.date ?? day(new Date(item.completedAt))) === today).reverse();
+  const ids = new Set(entries.map(item => item.id));
+  const linked = (state.dailyMissions ?? []).find(item => item.id === sleepSettings(state).dailyId);
+  if (linked && !ids.has(dailyEntryId(linked.id, today)) && dailyCompleted(state, linked.id, today, ids)) {
+    entries.push({ name: linked.name, xp: 0 });
+  }
+  return `<section aria-labelledby="completed-today-title">
+    <h2 class="section-title" id="completed-today-title">Missões feitas hoje</h2>
+    ${entries.length ? `<ul class="list card">${entries.map(item =>
+      `<li class="row"><span><span class="mission-done-mark" aria-hidden="true">✓</span> ${escape(item.name)}</span>
+        ${item.xp ? `<strong class="mission-done-mark">+${xp(item.xp)}</strong>` : ''}</li>`).join('')}</ul>` :
+      '<p class="card empty">Nenhuma missão feita hoje.</p>'}
+  </section>`;
 }
 
 function missionsToday(state, today = day()) {
   const done = new Set(state.missions.filter(item => item.completedAt).map(item => item.id));
   const dailies = state.dailyMissions ?? [];
-  const due = state.missions.filter(item => item.due === today);
+  const due = [...state.missions, ...recurringOccurrences(state, today)].filter(item => item.due === today);
   return `<section aria-labelledby="today-title">
     <h2 class="section-title" id="today-title">Missões do dia</h2>
     ${randomPanel(state, today)}
@@ -95,13 +134,10 @@ function randomPanel(state, today = day()) {
   const dailyMission = randomMission(today);
   const completed = state.missions.find(item => item.id === dailyMission.id && item.completedAt);
   const mission = completed ?? dailyMission;
-  return `<section class="card random-card" aria-labelledby="random-title">
-    <div class="row"><h2 id="random-title">Missão aleatória</h2><strong class="xp">+${xp(mission.xp)}</strong></div>
-    <p>${escape(mission.name)}</p>
-    <div class="row mission-actions">
-      ${tag(mission.attrs[0])}
-      ${completed ? '<span class="muted">✓ Concluída hoje</span>' : `<button class="primary" data-action="complete-random" data-id="${mission.id}">✓ Concluir</button>`}
-    </div>
+  return `<section class="card random-card" aria-label="Missão aleatória">
+    <p class="meta">Missão aleatória</p>
+    ${missionHeading(mission, mission.completedAt, completed ? editPencil('edit', mission.id) : '')}
+    ${completed ? '' : `<div class="row mission-actions"><button class="primary" data-action="complete-random" data-id="${mission.id}">✓ Concluir</button></div>`}
   </section>`;
 }
 
@@ -113,35 +149,66 @@ function missionGroup(key, title, items, collapsed) {
   </details>`;
 }
 
-function projectsPanel(state, collapsed, matches, showOpen) {
-  const projects = state.missions.filter(item => item.project && matches(item));
-  return `<details class="mission-group" data-group="projects"${collapsed.has('projects') ? '' : ' open'}>
-    <summary><span>Projetos</span><small>${projects.length}</small></summary>
-    <div class="stack">${showOpen ? '<button class="soft" data-action="new-project">＋ Novo projeto</button>' : ''}
-    ${projects.map(project => {
-      const tasks = state.missions.filter(item => item.projectId === project.id);
-      const done = tasks.filter(item => item.completedAt).length;
-      return `<div class="card project-card">
-        <div class="row"><strong>Projeto</strong><small>${done}/${tasks.length} tarefas concluídas</small></div>
-        ${missionCard(project, projectReady(state.missions, project.id))}
-        ${project.completedAt ? '' : `<button class="soft" data-action="new-task" data-id="${escape(project.id)}">＋ Nova tarefa</button>`}
-        <div class="stack">${tasks.map(task => missionCard(task)).join('')}</div>
-      </div>`;
-    }).join('')}</div></details>`;
+function nextActionMarkup(task) {
+  return task ? `<p class="project-next"><small>Próxima ação</small><strong>${escape(task.name)}</strong></p>` : '';
+}
+
+export function projectsView(state, selected = '') {
+  const projects = state.missions.filter(item => item.project);
+  const project = selected && projects.find(item => encodeURIComponent(item.id) === selected);
+  if (project) {
+    const tasks = state.missions.filter(item => item.projectId === project.id);
+    const done = tasks.filter(item => item.completedAt).length;
+    const ready = projectReady(state.missions, project.id);
+    const next = nextProjectTask(project, tasks);
+    return `<div class="page-title"><a href="#projects">‹ Todos os projetos</a><h1>${escape(project.name)}</h1></div>
+      <section class="card project-card">
+        <div class="row"><strong>${done} de ${tasks.length} tarefas concluídas</strong><span class="xp">Bônus +${xp(project.xp)}</span></div>
+        <progress aria-label="Progresso das tarefas" value="${done}" max="${tasks.length || 1}"></progress>
+        ${nextActionMarkup(next)}
+        ${project.description ? `<p class="description muted">${escape(project.description)}</p>` : ''}
+        <div class="tags">${project.attrs.map(key => tag(key, project.subcategories?.[key])).join('')}</div>
+        ${project.due ? `<p class="meta">Prazo ${short.format(fromDay(project.due))}</p>` : ''}
+        ${project.completedAt ? '<p class="muted">✓ Projeto concluído</p>' :
+          ready ? '<p class="muted">Todas as tarefas feitas. Conclua o projeto para receber o bônus.</p>' :
+          '<p class="muted">Conclua todas as tarefas para liberar o bônus.</p>'}
+        <div class="actions">
+          ${project.completedAt ? '' : `<button class="primary" data-action="complete"
+            data-id="${escape(project.id)}"${!ready ? ' disabled' : ''}>Concluir projeto</button>`}
+          ${editPencil('edit', project.id, 'Editar projeto')}
+        </div>
+      </section>
+      <div class="row section-title"><h2>Tarefas do projeto</h2>
+        ${project.completedAt ? '' : `<button class="soft" data-action="new-task" data-id="${escape(project.id)}">＋ Nova tarefa</button>`}</div>
+      <div class="stack">${tasks.map(task => `<div class="project-task">
+        ${missionCard(task)}
+        ${task.completedAt ? '' : project.nextTaskId === task.id
+          ? '<small class="project-pin">◆ Fixada como próxima ação</small>'
+          : `<button class="soft project-pin" data-action="pin-task" data-id="${escape(task.id)}">Fixar como próxima ação</button>`}
+      </div>`).join('')}</div>`;
+  }
+  return `<div class="page-title row"><h1>Projetos</h1><button class="primary" data-action="new-project">＋ Novo projeto</button></div>
+    <div class="stack">${[...projects].sort((a, b) => Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt))).map(item => {
+      const tasks = state.missions.filter(task => task.projectId === item.id);
+      const done = tasks.filter(task => task.completedAt).length;
+      return `<a class="card project-tile" href="#projects/${escape(encodeURIComponent(item.id))}">
+        <div class="row"><span class="project-state">${item.completedAt ? 'Concluído' : 'Em andamento'}</span><span aria-hidden="true">›</span></div>
+        <h2>${escape(item.name)}</h2>
+        ${item.description ? `<p class="description muted">${escape(item.description)}</p>` : ''}
+        ${nextActionMarkup(nextProjectTask(item, tasks))}
+        <progress aria-label="Tarefas concluídas" value="${done}" max="${tasks.length || 1}"></progress>
+        <div class="row"><small>${done} de ${tasks.length} tarefas</small><strong class="xp">Bônus +${xp(item.xp)}</strong></div>
+      </a>`;
+    }).join('') || '<p class="card empty">Crie um projeto para organizar um objetivo em tarefas.</p>'}</div>`;
 }
 
 function dailyCard(item, completed, manage = true, linked = false) {
   const id = escape(item.id);
   return `<article class="card mission">
-    <div class="row"><h3>${escape(item.name)}</h3><strong class="xp">+${xp(item.xp)}</strong></div>
-    ${item.description ? `<p class="description muted">${escape(item.description)}</p>` : ''}
-    <div class="tags">${item.attrs.map(key => tag(key, item.subcategories?.[key])).join('')}</div>
-    <div class="row mission-actions">
-      ${completed ? '<span class="muted">✓ Concluída hoje</span>' : linked ? '<a href="#sleep">Registrar sono</a>' :
-        `<button class="primary" data-action="complete-daily" data-id="${id}">✓ Concluir</button>`}
-      ${manage ? `<div class="actions"><button class="soft" data-action="edit-daily" data-id="${id}">Editar</button>
-      <button class="soft danger" data-action="delete-daily" data-id="${id}">Cancelar diária</button></div>` : ''}
-    </div></article>`;
+    ${missionHeading(item, completed ? new Date() : null, manage ? editPencil('edit-daily', item.id, 'Editar diária') : '',
+      completed ? '' : `<div class="row mission-actions">${linked ? '<a href="#sleep">Registrar sono</a>' :
+        `<button class="primary" data-action="complete-daily" data-id="${id}">✓ Concluir</button>`}</div>`)}
+  </article>`;
 }
 
 function dailiesPanel(state, collapsed, today, matches) {
@@ -151,15 +218,20 @@ function dailiesPanel(state, collapsed, today, matches) {
   })).filter(matches);
   return `<details class="mission-group" data-group="daily"${collapsed.has('daily') ? '' : ' open'}>
     <summary><span>Diárias</span><small>${dailies.length}</small></summary>
-    <div class="stack"><button class="soft" data-action="new-daily">＋ Nova diária</button>
+    <div class="stack">
     ${dailies.map(({ item, completedAt }) => dailyCard(item, completedAt, true, sleepSettings(state).dailyId === item.id)).join('')}</div></details>`;
 }
 
-export function missions(state, mode = 'deadline', collapsed = new Set(), visibility = 'all') {
+function recurringOccurrences(state, today) {
+  return (state.recurringMissions ?? []).map(template => nextRecurringOccurrence(template, state.missions, today));
+}
+
+export function missions(state, mode = 'category', collapsed = new Set(), visibility = 'all') {
   const showOpen = visibility !== 'completed';
   const showCompleted = visibility !== 'open';
   const matches = item => item.completedAt ? showCompleted : showOpen;
   const today = day();
+  const recurring = recurringOccurrences(state, today);
   const pending = state.missions.filter(mission => !mission.completedAt && !mission.project && !mission.projectId);
   const upcoming = pending.filter(m => m.due && m.due >= today).sort((a, b) => a.due.localeCompare(b.due));
   const late = pending.filter(m => m.due && m.due < today).sort((a, b) => b.due.localeCompare(a.due));
@@ -172,7 +244,7 @@ export function missions(state, mode = 'deadline', collapsed = new Set(), visibi
     ['undated', 'Sem prazo', noDeadline],
   ];
   const ordinary = completed.filter(item => !item.sleep && !item.project && !item.projectId &&
-    !item.id.startsWith('daily:') && !item.id.startsWith('random:'));
+    !item.id.startsWith('daily:') && !item.id.startsWith('random:') && !item.id.startsWith('recurring:'));
   const categoryItems = [
     ...(showOpen ? [...upcoming, ...late, ...noDeadline] : []),
     ...(showCompleted ? ordinary : []),
@@ -182,32 +254,44 @@ export function missions(state, mode = 'deadline', collapsed = new Set(), visibi
         [key, attr.name, categoryItems.filter(item => item.attrs.includes(key))])
     : [...(showOpen ? deadlineGroups : []), ...(showCompleted ? [['done', 'Concluídas', ordinary]] : [])];
   const filters = [
-    ['deadline', 'Por Prazo'], ['category', 'Por Categoria'], ['projects', 'Projetos'],
-    ['daily', 'Diárias'], ['random', 'Aleatório'],
+    ['planned', 'Planejadas'], ['daily', 'Diárias'], ['recurring', 'Recorrentes'], ['random', 'Aleatórias'],
   ];
   const completedGroup = (key, prefix) => showCompleted
     ? missionGroup(key, 'Concluídas', completed.filter(item => item.id.startsWith(prefix)), collapsed)
     : '';
   const randomDone = completed.some(item => item.id === randomMission(today).id);
   const specialized = {
-    projects: () => projectsPanel(state, collapsed, matches, showOpen),
+    recurring: () => (showOpen ? missionGroup('recurring', 'Próximas ocorrências', recurring, collapsed) : '') +
+      completedGroup('done-recurring', 'recurring:'),
     daily: () => (showOpen ? dailiesPanel(state, collapsed, today, matches) : '') +
       completedGroup('done-daily', 'daily:'),
     random: () => (showOpen && (!randomDone || visibility === 'all') ? randomPanel(state, today) : '') +
       completedGroup('done-random', 'random:'),
   };
-  const options = [['open', 'Missões Abertas'], ['completed', 'Missões Concluídas'], ['all', 'Todas as Missões']];
-  return `<div class="page-title row"><h1>Missões</h1><div class="actions"><button class="soft" data-action="quick">Registro rápido</button><button class="primary" data-action="new">＋ Nova missão</button></div></div>
-    <label class="mission-visibility">Situação
-      <select id="mission-visibility">${options.map(([key, label]) =>
-        `<option value="${key}"${visibility === key ? ' selected' : ''}>${label}</option>`).join('')}</select>
-    </label>
-    <div class="filters" aria-label="Visualização das missões">
-      ${filters.map(([key, label]) =>
-        `<button class="pill" data-action="mission-view" data-id="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}
+  const options = [['open', 'Abertas'], ['completed', 'Concluídas'], ['all', 'Todas']];
+  const type = mode === 'category' || mode === 'deadline' ? 'planned' : mode;
+  const create = {
+    planned: ['new', 'Nova missão'], daily: ['new-daily', 'Nova diária'],
+    recurring: ['new-recurring', 'Nova recorrente'],
+  }[type];
+  return `<div class="page-title row"><h1>Missões</h1><div class="actions">${type === 'planned' ? '<button class="soft" data-action="quick">Registro rápido</button>' : ''}
+    ${create ? `<button class="primary" data-action="${create[0]}">＋ ${create[1]}</button>` : ''}</div></div>
+    <div class="mission-toolbar">
+      <div class="mission-types" role="group" aria-label="Tipo de missão">
+        ${filters.map(([key, label]) =>
+          `<button data-action="mission-type" data-id="${key}" aria-pressed="${type === key}">${label}</button>`).join('')}
+      </div>
+      ${type === 'planned' ? `<div class="mission-sort" role="group" aria-label="Organizar planejadas">
+        ${[['category', 'Por categoria'], ['deadline', 'Por prazo']].map(([key, label]) =>
+          `<button class="pill" data-action="mission-view" data-id="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}
+      </div>` : ''}
+      <div class="mission-situation"><span>Missões</span><div class="mission-segments" role="group" aria-label="Situação das missões">
+        ${options.map(([key, label]) =>
+          `<button data-action="mission-visibility" data-id="${key}" aria-pressed="${visibility === key}">${label}</button>`).join('')}
+      </div></div>
     </div>
     ${Object.hasOwn(specialized, mode) ? specialized[mode]() :
-      groups.map(([key, title, items]) => missionGroup(key, title, items, collapsed)).join('')}`;
+      groups.map(([key, title, items]) => missionGroup(key, title, items, collapsed)).join(divider)}`;
 }
 
 function radar(values) {
@@ -319,6 +403,20 @@ export function evolution(state, period, now = new Date()) {
 const durationLabel = minutes => Math.floor(minutes / 60) + 'h' +
   (minutes % 60 ? String(minutes % 60).padStart(2, '0') : '');
 
+function sleepWheel(name, label, max, selected) {
+  const format = value => String(value).padStart(2, '0');
+  return `<div class="sleep-picker"><span id="wheel-label-${name}">${label}</span>
+    <div class="sleep-wheel-frame">
+      <div class="sleep-wheel" tabindex="0" role="spinbutton" aria-labelledby="wheel-label-${name}"
+        aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${selected}" data-wheel="${name}">
+        ${Array.from({ length: max + 1 }, (_, value) =>
+          `<button type="button" tabindex="-1" aria-hidden="true" data-wheel-value="${value}"${value === selected ? ' class="selected"' : ''}>${format(value)}</button>`).join('')}
+      </div>
+    </div>
+    <input type="hidden" name="${name}" value="${selected}">
+  </div>`;
+}
+
 export function sleepView(state, filter, editDate, now = new Date()) {
   const today = day(now);
   const todayStart = fromDay(today);
@@ -344,9 +442,9 @@ export function sleepView(state, filter, editDate, now = new Date()) {
     <section class="card chart"><h2>Registrar sono</h2>
       <form id="sleep-entry">
         <label>Data em que acordou<input id="sleep-date" name="date" type="date" max="${today}" value="${escape(editDate)}" required></label>
-        <div class="form-grid">
-          <label>Horas<input name="hours" type="number" min="0" max="24" step="1" value="${editing ? Math.floor(editing.minutes / 60) : ''}" required></label>
-          <label>Minutos<input name="minutes" type="number" min="0" max="59" step="1" value="${editing ? editing.minutes % 60 : 0}" required></label>
+        <div class="form-grid sleep-wheels">
+          ${sleepWheel('hours', 'Horas', 24, editing ? Math.floor(editing.minutes / 60) : 8)}
+          ${sleepWheel('minutes', 'Minutos', 59, editing ? editing.minutes % 60 : 0)}
         </div>
         <label>Como acordei <small>(opcional)</small><select name="mood"><option value="">Sem registro</option>
         ${choices.map(([key, label]) => `<option value="${key}"${editing?.mood === key ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
@@ -381,8 +479,8 @@ export function sleepView(state, filter, editDate, now = new Date()) {
         const { date, minutes, mood } = item.sleep;
         return `<li class="row"><div><strong>${fullDate.format(fromDay(date))} · ${durationLabel(minutes)}</strong><br>
           <small>${mood ? sleepMoods[mood] + ' · ' : ''}+${xp(item.xp)}</small></div>
-          <div class="actions"><button class="soft" data-action="sleep-edit" data-id="${date}">Editar</button>
-          <button class="soft danger" data-action="sleep-delete" data-id="${date}">Remover</button></div></li>`;
+          <button class="soft danger sleep-trash" type="button" data-action="sleep-delete" data-id="${date}"
+            aria-label="Excluir registro de ${fullDate.format(fromDay(date))}" title="Excluir registro"><span aria-hidden="true"></span></button></li>`;
       }).join('')}</ul>` : '<p class="muted">Sem registros neste período.</p>'}
     </section>
     <details class="card mission-group sleep-panel"><summary>Meta e diária vinculada</summary>
@@ -476,9 +574,10 @@ export function journalView(state, filter, now = new Date()) {
           const style = colors.length ? ` style="--emotion-one:${colors[0]};--emotion-two:${colors[1] ?? colors[0]}"` : '';
           const label = fullDate.format(fromDay(date)) + ', ' + total.count + ' atividades' + (showXp ? ', ' + xp(total.xp) : '') +
             (mood ? ', ' + mood : '') + (entry?.text ? ', com anotação' : entry ? ', com registro' : '');
+          const mark = entry ? '<span class="journal-note-mark" aria-hidden="true">*</span>' : '';
           return `<button class="journal-day${colors.length ? ' journal-colored' : ''}" data-action="journal-day"
             data-id="${date}" aria-label="${label}"${date === day(now) ? ' aria-current="date"' : ''}${style}>
-            <span class="journal-date">${number}${entry ? '<span class="journal-note-mark" aria-hidden="true">**</span>' : ''}</span>
+            <span class="journal-date">${mark}${number}${mark}</span>
             ${total.count ? `<strong class="journal-count"><span aria-hidden="true">✓</span> ${num.format(total.count)}</strong>` : ''}
             ${showXp && total.xp ? `<small class="journal-xp">${xp(total.xp)}</small>` : ''}
           </button>`;

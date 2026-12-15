@@ -382,3 +382,24 @@ button:disabled { opacity: .55; cursor: default; }
 #complete-on-create-field { margin-top: 12px; }
 
 #widget-attributes .choice span { min-width: 38px; text-align: center; font-size: 1.15rem; }
+
+.mission-examples-toggle { display: inline-flex; gap: 6px; align-items: center; min-width: 44px; justify-content: center; padding-inline: 8px; }
+.mission-examples-label { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .2s ease, opacity .2s ease; }
+.mission-examples-toggle[aria-expanded="true"] .mission-examples-label { max-width: 160px; opacity: 1; }
+.mission-search.is-open + .mission-examples-toggle { display: none; }
+#mission-examples-list { margin-top: 12px; }
+
+.mission-tools { display: flex; gap: 7px; min-width: 0; max-width: 100%; }
+
+.journal-view-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; max-width: 280px; margin: 12px auto; padding: 4px; border: 1px solid var(--line); border-radius: 24px; background: #10192e; cursor: pointer; }
+.journal-view-switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+.journal-view-switch span { border-radius: 20px; padding: 8px 14px; text-align: center; color: var(--muted); }
+.journal-view-switch input:not(:checked) + span, .journal-view-switch input:checked ~ span:last-child { color: white; background: #344775; font-weight: 700; }
+.journal-view-switch:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.journal-pending { color: #f6d693; font-size: .75rem; }
+.subcategory-manager-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.subcategory-manager-row label { flex: 1 1 140px; }
+.subcategory-manager-row input { margin-bottom: 0; }
+.mission-repeat { min-height: 32px; padding: 2px 6px; color: #81e6a5; background: #203a38; border-color: #3c6656; vertical-align: middle; }
+#mission-history-dates { margin-top: 12px; }
+#mission-history-dates li { gap: 8px; padding-block: 6px; }

@@ -114,9 +114,11 @@
     <form id="player-form">
       <label>Nome do jogador<input name="player" maxlength="40" required></label>
       <label>Título favorito<select name="favoriteTitle"></select></label>
+      <label>Atributo favorito<select name="favoriteAttribute"></select></label>
       <label>Missão concluída favorita<select name="favoriteMission"></select></label>
       <button class="primary wide">Salvar perfil</button>
     </form>
+    <button class="soft wide" type="button" id="manage-subcategories">Gerenciar subcategorias</button>
     <section class="backup">
       <h3>Backup do progresso</h3>
       <p class="muted">Importar um arquivo substitui o progresso deste aparelho.</p>
@@ -126,6 +128,19 @@
     <p class="muted" id="offline-status" role="status"></p>
     <button id="install" class="soft" hidden>Instalar aplicativo</button>
   </dialog>
+  <dialog id="subcategory-manager" aria-labelledby="subcategory-manager-title">
+    <div class="row"><h2 id="subcategory-manager-title">Gerenciar subcategorias</h2><button type="button" class="soft" data-close="subcategory-manager">Fechar</button></div>
+    <label>Categoria<select id="subcategory-manager-attribute"></select></label>
+    <div id="subcategory-manager-list" class="stack"></div>
+  </dialog>
+  <dialog id="mission-history" aria-labelledby="mission-history-title">
+    <div class="row"><h2 id="mission-history-title"></h2><button type="button" class="soft" data-close="mission-history">Fechar</button></div>
+    <ul id="mission-history-dates" class="list"></ul>
+  </dialog>
+  <dialog id="mission-examples" aria-labelledby="mission-examples-title">
+    <div class="row"><h2 id="mission-examples-title">Missões de exemplo</h2><button class="soft" type="button" data-close="mission-examples">Fechar</button></div>
+    <div id="mission-examples-list" class="stack"></div>
+  </dialog>
   <dialog id="level-dialog" class="reward" aria-labelledby="reward-title">
     <div id="reward-particles" aria-hidden="true"></div>
     <h2 id="reward-title">Subiu de nível!</h2>
@@ -134,7 +149,7 @@
     <p id="reward-level" aria-live="polite"></p>
     <progress id="reward-bar" aria-label="Progresso da subida de nível"></progress>
     <p id="reward-rank"></p>
-    <button id="reward-continue" class="primary wide" data-close="level-dialog" hidden>Uhuul!</button>
+    <button id="reward-continue" class="primary wide" data-close="level-dialog" hidden>Fechar</button>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <h2 id="confirm-title"></h2><p id="confirm-copy"></p>

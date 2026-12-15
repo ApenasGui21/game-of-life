@@ -8,26 +8,26 @@ const date = '2026-12-09';
 const daily = { id: 'night', name: 'Dormir 8 horas', description: '', xp: 10, difficulty: 'trivial', attrs: ['vitality'] };
 const state = { ...fresh(), dailyMissions: [daily], sleepSettings: { goal: 480, dailyId: daily.id } };
 
-test('sleep credits whole hours once per wake date and completes the linked daily at the goal', () => {
+test('sleep credits XP by duration once per wake date and completes the linked daily at the goal', () => {
   const first = recordSleep(state, { date, minutes: 465, mood: 'rested' }, now);
-  assert.equal(summarize(first.missions).totals.general, 7);
+  assert.equal(summarize(first.missions).totals.general, 10);
   assert.equal(dailyCompleted(first, daily.id, date), false);
   const updated = recordSleep(first, { date, minutes: 480, mood: 'ok' }, now);
   assert.equal(updated.missions.length, 1);
-  assert.equal(summarize(updated.missions).totals.vitality, 8);
+  assert.equal(summarize(updated.missions).totals.vitality, 15);
   assert.equal(dailyCompleted(updated, daily.id, date), true);
   assert.strictEqual(recordDaily(updated, daily.id, now), updated);
   assert.deepEqual(parseBackup(JSON.stringify(updated)), updated);
   assert.throws(() => recordSleep(state, { date: '2026-12-10', minutes: 480, mood: '' }, now));
 });
 
-test('a manually completed linked daily does not grant duplicate XP and short sleep may give zero XP', () => {
+test('a manually completed linked daily does not grant duplicate XP and short sleep earns 5 XP', () => {
   const manual = recordDaily({ ...fresh(), dailyMissions: [daily] }, daily.id, now);
   const logged = recordSleep({ ...manual, sleepSettings: state.sleepSettings }, { date, minutes: 510, mood: '' }, now);
-  assert.equal(summarize(logged.missions).totals.general, 10);
+  assert.equal(summarize(logged.missions).totals.general, 15);
   assert.deepEqual(parseBackup(JSON.stringify(logged)), logged);
   const short = recordSleep(fresh(), { date, minutes: 30, mood: '' }, now);
-  assert.equal(summarize(short.missions).totals.general, 0);
+  assert.equal(summarize(short.missions).totals.general, 5);
   assert.deepEqual(parseBackup(JSON.stringify(short)), short);
 });
 

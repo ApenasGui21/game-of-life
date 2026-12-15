@@ -62,6 +62,13 @@ export function dailyCompleted(state, id, date, ids) {
   return id === dailyId && state.missions.some(item => item.sleep?.date === date && item.sleep.minutes >= goal);
 }
 
+export function sleepXp(minutes) {
+  if (minutes >= 480) return 15;
+  if (minutes >= 420) return 10;
+  if (minutes >= 360) return 8;
+  return 5;
+}
+
 export function recordSleep(state, entry, now = new Date()) {
   const { date, minutes, mood } = entry;
   if (!date || !validDue(date) || date > day(now) || !Number.isInteger(minutes) ||
@@ -73,7 +80,7 @@ export function recordSleep(state, entry, now = new Date()) {
   const linkedId = settings.dailyId || prior?.sleep.dailyId || '';
   const existing = linkedId && state.missions.find(item =>
     item.id === dailyEntryId(linkedId, date) && item.completedAt);
-  const xp = Math.max(0, Math.floor(minutes / 60) - (existing?.xp ?? 0));
+  const xp = Math.max(0, sleepXp(minutes) - (existing?.xp ?? 0));
   const timestamp = prior?.completedAt ?? fixedTimestamp(date, now);
   const mission = {
     id: 'sleep:' + date, name: 'Registro de sono', description: '',
@@ -114,7 +121,7 @@ export function recordRandom(state, now = new Date()) {
 
 export const recurrenceLabels = {
   weekly: 'Semanal, no dia escolhido',
-  fortnight: 'A cada 15 dias',
+  fortnight: 'A cada duas semanas (14 dias)',
   monthly: 'Mensal, no dia da data inicial',
   first: 'No primeiro dia do mês',
 };
@@ -126,8 +133,8 @@ export function nextRecurringOccurrence(template, missions, today = day()) {
   let due;
   let advance;
   if (pattern === 'weekly' || pattern === 'fortnight') {
-    const interval = pattern === 'weekly' ? 7 : 15;
-    const first = pattern === 'weekly' ? shift(anchor, (weekday - anchor.getDay() + 7) % 7) : anchor;
+    const interval = pattern === 'weekly' ? 7 : 14;
+    const first = shift(anchor, ((weekday ?? anchor.getDay()) - anchor.getDay() + 7) % 7);
     const serial = value => Date.parse(value + 'T00:00:00Z') / 86400000;
     const steps = Math.max(0, Math.ceil((serial(today) - serial(day(first))) / interval));
     due = shift(first, steps * interval);
@@ -144,7 +151,12 @@ export function nextRecurringOccurrence(template, missions, today = day()) {
   const completed = new Set(missions.filter(item => item.completedAt).map(item => item.id));
   const occurrenceId = () => 'recurring:' + template.id + ':' + day(due);
   while (completed.has(occurrenceId())) due = advance(due);
-  return { ...template, id: occurrenceId(), seriesId: template.id, due: day(due), completedAt: null };
+  const { miniProgress, ...series } = template;
+  const date = day(due);
+  return { ...series, id: occurrenceId(), seriesId: template.id, due: date, completedAt: null,
+    ...(series.miniMissions?.length ? { miniMissions: series.miniMissions.map(item => ({
+      ...item, done: miniProgress?.date === date && miniProgress.checked.includes(item.id),
+    })) } : {}) };
 }
 
 export function recordRecurring(state, id, now = new Date()) {
@@ -166,11 +178,16 @@ export function nextProjectTask(project, tasks) {
 }
 
 export function validateRecurrence(rule) {
-  if (!rule || !rule.start || !validDue(rule.start) || !Object.hasOwn(recurrenceLabels, rule.pattern) ||
-      (rule.pattern === 'weekly' && (!Number.isInteger(rule.weekday) || rule.weekday < 0 || rule.weekday > 6))) {
+  if (!rule || !rule.start || !validDue(rule.start) || !Object.hasOwn(recurrenceLabels, rule.pattern)) {
     throw new Error('Escolha uma data inicial e uma frequência válidas.');
   }
-  return { start: rule.start, pattern: rule.pattern, ...(rule.pattern === 'weekly' ? { weekday: rule.weekday } : {}) };
+  const { start, pattern } = rule;
+  if (pattern !== 'weekly' && pattern !== 'fortnight') return { start, pattern };
+  const weekday = pattern === 'fortnight' && rule.weekday === undefined ? fromDay(start).getDay() : rule.weekday;
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
+    throw new Error('Escolha um dia da semana válido.');
+  }
+  return { start, pattern, weekday };
 }
 
 export function progress(xp, key) {
@@ -232,7 +249,55 @@ export function unlockedTitles(totals) {
     .map((title, index) => ({ id: key + ":" + (index + 1), title, key })));
 }
 
-export function setMiniMission(state, missionId, miniId, done) {
+const subcategoryLists = ['missions', 'fixedMissions', 'dailyMissions', 'recurringMissions'];
+
+export function subcategoryNames(state, attribute) {
+  const labels = subcategoryLists.flatMap(key => (state[key] ?? []).map(item => item.subcategories?.[attribute]).filter(Boolean));
+  return [...new Set([...(state.subcategories?.[attribute] ?? []), ...labels])]
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+export function updateSubcategory(state, attribute, previous, replacement) {
+  if (!Object.hasOwn(attributes, attribute) || !subcategoryNames(state, attribute).includes(previous)) return state;
+  const name = replacement.trim();
+  if (name.length > 60) throw new Error('Use até 60 caracteres para a subcategoria.');
+  const next = { ...state, subcategories: { ...state.subcategories,
+    [attribute]: [...new Set(subcategoryNames(state, attribute).map(label => label === previous ? name : label).filter(Boolean))],
+  } };
+  for (const key of subcategoryLists) {
+    if (!state[key]) continue;
+    next[key] = state[key].map(item => {
+      if (item.subcategories?.[attribute] !== previous) return item;
+      const subcategories = { ...item.subcategories };
+      if (name) subcategories[attribute] = name;
+      else delete subcategories[attribute];
+      return { ...item, subcategories: Object.keys(subcategories).length ? subcategories : undefined };
+    });
+  }
+  return next;
+}
+
+export function missionHistoryKey(mission) {
+  const seriesType = ['daily', 'recurring', 'random'].find(type => mission.id.startsWith(type + ':')) ?? '';
+  const attributes = [...mission.attrs].sort().map(key => [key, mission.subcategories?.[key] ?? '']);
+  return JSON.stringify([seriesType, mission.name, mission.description, mission.difficulty, mission.xp,
+    seriesType === 'recurring' ? '' : mission.due, attributes,
+    (mission.miniMissions ?? []).map(item => item.title), Boolean(mission.quick)]);
+}
+
+export function setMiniMission(state, missionId, miniId, done, today = day()) {
+  if (missionId.startsWith('recurring:')) {
+    const templates = state.recurringMissions ?? [];
+    const template = templates.find(item => missionId.startsWith('recurring:' + item.id + ':') &&
+      nextRecurringOccurrence(item, state.missions, today).id === missionId);
+    if (!template?.miniMissions?.some(item => item.id === miniId)) return state;
+    const date = missionId.slice(-10);
+    const checked = new Set(template.miniProgress?.date === date ? template.miniProgress.checked : []);
+    if (done) checked.add(miniId);
+    else checked.delete(miniId);
+    return { ...state, recurringMissions: templates.map(item => item === template
+      ? { ...item, miniProgress: { date, checked: [...checked] } } : item) };
+  }
   return { ...state, missions: state.missions.map(mission =>
     mission.id === missionId && !mission.completedAt && mission.miniMissions?.some(item => item.id === miniId)
       ? { ...mission, miniMissions: mission.miniMissions.map(item => item.id === miniId ? { ...item, done } : item) }
@@ -362,7 +427,7 @@ export function parseBackup(raw) {
       const { date, minutes, mood, dailyId } = item.sleep ?? {};
       if (!date || !validDue(date) || item.id !== 'sleep:' + date || !item.completedAt || item.quick !== true ||
           item.attrs.length !== 1 || item.attrs[0] !== 'vitality' || !Number.isInteger(minutes) || minutes < 1 ||
-          minutes > 1440 || item.xp > Math.floor(minutes / 60) || typeof dailyId !== 'string' ||
+          minutes > 1440 || item.xp > Math.max(sleepXp(minutes), Math.floor(minutes / 60)) || typeof dailyId !== 'string' ||
           (mood !== '' && !Object.hasOwn(sleepMoods, mood))) throw new Error('O backup contém um registro de sono inválido.');
       sleep = { date, minutes, mood, dailyId };
     }
@@ -391,6 +456,7 @@ export function parseBackup(raw) {
   const missions = data.missions.map(item => readMission(item, ids));
   const restored = { version: 1, player: data.player, missions };
   if (missions.some(item => item.completedAt && item.id === data.favoriteMission)) restored.favoriteMission = data.favoriteMission;
+  if (Object.hasOwn(attributes, data.favoriteAttribute)) restored.favoriteAttribute = data.favoriteAttribute;
   if (typeof data.favoriteTitle === "string" && /^(general|[a-z]+):[1-9][0-9]*$/.test(data.favoriteTitle)) restored.favoriteTitle = data.favoriteTitle;
   const projects = new Map(missions.filter(item => item.project).map(item => [item.id, item]));
   for (const item of missions) {
@@ -410,11 +476,20 @@ export function parseBackup(raw) {
     if (!Array.isArray(data[key])) throw new Error('Lista de modelos inválida.');
     const templateIds = new Set();
     restored[key] = data[key].map(item => {
-      const { id, name, description, difficulty, xp, attrs, subcategories } = readMission({
+      const { id, name, description, difficulty, xp, attrs, subcategories, miniMissions } = readMission({
         ...item, due: '', createdAt: '2000-01-01T00:00:00.000Z', completedAt: null, quick: undefined,
       }, templateIds);
-      return { id, name, description, difficulty, xp, attrs, ...(subcategories ? { subcategories } : {}),
-        ...(key === 'recurringMissions' ? { recurrence: validateRecurrence(item.recurrence) } : {}) };
+      const template = { id, name, description, difficulty, xp, attrs, ...(subcategories ? { subcategories } : {}) };
+      if (key === 'recurringMissions') {
+        template.recurrence = validateRecurrence(item.recurrence);
+        if (miniMissions?.length) template.miniMissions = miniMissions;
+        const progress = item.miniProgress;
+        if (typeof progress?.date === 'string' && progress.date && validDue(progress.date) && Array.isArray(progress.checked)) {
+          template.miniProgress = { date: progress.date, checked: [...new Set(progress.checked)]
+            .filter(id => miniMissions?.some(item => item.id === id)) };
+        }
+      }
+      return template;
     });
   }
   if (data.subcategories !== undefined) {

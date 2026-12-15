@@ -107,8 +107,9 @@ até duas emoções ou ambos. Anotações e emoções integram o backup local.
 ## Missões recorrentes e próxima ação
 
 Em **Missões → Recorrentes**, crie uma série com data inicial e frequência.
-As ocorrências semanais usam o dia escolhido, e as de 15 dias contam a partir da
-data inicial. No modo mensal, use o primeiro dia do mês ou o dia da data inicial.
+As ocorrências semanais e quinzenais usam o dia da semana escolhido. A primeira
+fica na data inicial ou no próximo dia da semana escolhido. As quinzenais
+repetem a cada 14 dias. No modo mensal, use o primeiro dia do mês ou o dia da data inicial.
 Se um mês for mais curto, usa-se o último dia dele. A ocorrência rende XP no
 dia previsto. Ao concluir ou deixar o dia passar, a próxima aparece automaticamente.
 Encerrar a série mantém as conclusões já registradas.

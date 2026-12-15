@@ -1,5 +1,5 @@
 import { attributes, missionXpOptions, journalEmotions } from './config.js';
-import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, trackName, unlockedTitles, setMiniMission } from './model.js';
+import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
 import { readPhoto, putPhoto, removePhoto, compressPhoto, encodePhoto, decodePhoto } from './photos.js';
 import { status, missions, evolution, fixedList, escape, sleepView, journalView, projectsView } from './view.js';
@@ -21,12 +21,21 @@ let plannedView = 'category';
 let missionVisibility = 'open';
 const missionSearch = { open: false, query: '' };
 const projectFilters = new Map();
-const collapsedGroups = new Set(['done', 'done-daily', 'done-random', 'done-recurring']);
+const collapsedGroups = new Set([...Object.keys(attributes), 'done', 'done-daily', 'done-random', 'done-recurring']);
 let period = 'all';
 let showAttributeDescriptions = false;
 const opened = new Date();
 let sleepDate = day(opened);
-const journalFilter = { month: day(opened).slice(0, 7), category: '', subcategory: '', showXp: false, showLegend: false, marker: '', recentLimit: 7 };
+const journalModes = { 'journal-show-xp': 'showXp', 'journal-show-legend': 'showLegend', 'journal-show-photos': 'showPhotos',
+  'journal-show-done': 'showDone', 'journal-show-pending': 'showPending', 'journal-simplified': 'simplified' };
+const journalPrefsKey = 'game-of-life:journal-view:' + location.pathname.replace(/index\.html$/, '');
+function journalPreferences() {
+  try {
+    const prefs = JSON.parse(localStorage.getItem(journalPrefsKey));
+    return Object.fromEntries(Object.values(journalModes).map(key => [key, typeof prefs?.[key] === "boolean" ? prefs[key] : key === "showDone"]));
+  } catch { return {}; }
+}
+const journalFilter = { month: day(opened).slice(0, 7), category: '', subcategory: '', showXp: false, showLegend: false, showDone: true, marker: '', recentLimit: 7, ...journalPreferences() };
 const sleepFilter = { period: 'week', month: opened.getMonth(), year: opened.getFullYear() };
 let toastTimer;
 let confirmAction;
@@ -126,6 +135,12 @@ $('#new-fixed').addEventListener('click', () => {
   openEditor(null, { mode: 'fixed', fixedCategory: quickCategory.value, recordNote: $("#quick-note").value });
 });
 $('#quick-list').addEventListener('click', event => {
+  const edit = event.target.closest('[data-edit-template]');
+  if (edit) {
+    const template = fixedMissions(state).find(item => item.id === edit.dataset.editTemplate);
+    if (template) openEditor(template, { mode: 'fixed-template' });
+    return;
+  }
   const button = event.target.closest('[data-template]');
   if (button) void perform(() => saveFixed(button.dataset.template, null, quick, quickDate.value, $("#quick-note").value.trim()));
 });
@@ -160,7 +175,7 @@ function syncSubcategoryFields() {
 function setupSubcategoryFields(mission, parent) {
   subcategoryFields.innerHTML = Object.entries(attributes).map(([key, attr]) => {
     const selected = mission?.subcategories?.[key] ?? parent?.subcategories?.[key];
-    const options = [...new Set([...(state.subcategories?.[key] ?? []), ...(selected ? [selected] : [])])];
+    const options = subcategoryNames(state, key);
     return `<div class="subcategory-field" data-subcategory="${key}">
       <label>Subcategoria de <span class="subcategory-attribute" style="--tone:${attr.color}"><span aria-hidden="true">${attr.icon}</span> ${attr.name}</span>
         <select><option value="">Sem subcategoria</option>${options.map(label =>
@@ -185,13 +200,14 @@ const weekdays = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Q
 form.elements.recurrenceWeekday.innerHTML = weekdays.map((name, index) =>
   `<option value="${index}">${name}</option>`).join('');
 function syncRecurrenceFields() {
-  $('#recurrence-weekday').hidden = recurrencePattern.value !== 'weekly';
-  form.elements.recurrenceWeekday.required = !$('#recurrence-fields').hidden && recurrencePattern.value === 'weekly';
+  const usesWeekday = ['weekly', 'fortnight'].includes(recurrencePattern.value);
+  $('#recurrence-weekday').hidden = !usesWeekday;
+  form.elements.recurrenceWeekday.required = !$('#recurrence-fields').hidden && usesWeekday;
 }
 recurrencePattern.addEventListener('change', syncRecurrenceFields);
 
 function syncRecordDate() {
-  const dated = editorMode === 'fixed' || (!$('#complete-on-create-field').hidden && form.elements.completeOnCreate.checked);
+  const dated = ['fixed', 'quick-record'].includes(editorMode) || (!$('#complete-on-create-field').hidden && form.elements.completeOnCreate.checked);
   $('#fixed-editor-date').hidden = !dated;
   form.elements.recordDay.required = dated;
 }
@@ -236,12 +252,12 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   const deleteButton = $('#delete-edited-mission');
   deleteButton.hidden = !editing;
   deleteButton.textContent = {
-    daily: 'Cancelar diária', recurring: 'Encerrar série', project: 'Excluir projeto', task: 'Excluir tarefa',
-  }[mode] ?? 'Excluir missão';
+    'fixed-template': 'Excluir missão fixa', 'quick-record': 'Excluir registro', daily: 'Cancelar diária', recurring: 'Encerrar série', project: 'Excluir projeto', task: 'Excluir tarefa',
+  }[mode] ?? (mission?.quick ? 'Excluir registro' : 'Excluir missão');
   const dated = mode === 'fixed';
-  const labels = { mission: 'missão', fixed: 'missão fixa', daily: 'diária', recurring: 'recorrente', project: 'projeto', task: 'tarefa' };
+  const labels = { 'fixed-template': 'missão fixa', 'quick-record': 'registro rápido', mission: 'missão', fixed: 'missão fixa', daily: 'diária', recurring: 'recorrente', project: 'projeto', task: 'tarefa' };
   form.reset();
-  $('#mini-missions-field').hidden = !['mission', 'task'].includes(mode) ||
+  $('#mini-missions-field').hidden = !['mission', 'task', 'recurring'].includes(mode) ||
     Boolean(mission?.quick || mission?.id.includes(':'));
   miniEditor.replaceChildren();
   if (!$('#mini-missions-field').hidden) {
@@ -252,7 +268,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   const groups = new Set(state.missions.filter(item => item.projectId === taskParent).map(item => item.projectGroup).filter(Boolean));
   $("#project-group-options").replaceChildren(...[...groups].map(group => new Option(group)));
   const recurring = mode === 'recurring';
-  $('#due-field').hidden = dated || mode === 'daily' || recurring || Boolean(mission?.quick);
+  $('#due-field').hidden = dated || mode === 'fixed-template' || mode === 'daily' || recurring || Boolean(mission?.quick);
   $('#recurrence-fields').hidden = !recurring;
   form.elements.recurrenceStart.required = recurring;
   recurrencePattern.required = recurring;
@@ -264,7 +280,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   $('#fixed-record-note').hidden = !dated;
   form.elements.recordNote.value = recordNote;
   form.elements.recordDay.max = day();
-  form.elements.recordDay.value = dated ? quickDate.value || day() : day();
+  form.elements.recordDay.value = mode === 'quick-record' ? day(new Date(mission.completedAt)) : (dated ? quickDate.value || day() : day());
   syncRecordDate();
   const reward = mission?.xp ?? 25;
   const legacyOption = missionXpOptions.includes(reward) ? '' : `<option value="${reward}">${reward} XP (valor atual)</option>`;
@@ -332,13 +348,17 @@ form.addEventListener('submit', event => {
     const newId = id ?? crypto.randomUUID();
     const result = await save(current => {
       const next = withSubcategories(current, details.subcategories);
-      if (mode === 'daily' || mode === 'recurring') {
-        const key = mode === 'daily' ? 'dailyMissions' : 'recurringMissions';
-        const templates = current[key] ?? [];
-        if (id && !templates.some(item => item.id === id)) throw new Error('Esta série já foi encerrada.');
+      if (['daily', 'recurring', 'fixed-template'].includes(mode)) {
+        const key = { daily: 'dailyMissions', recurring: 'recurringMissions', 'fixed-template': 'fixedMissions' }[mode];
+        const templates = mode === 'fixed-template' ? fixedMissions(current) : current[key] ?? [];
+        const original = templates.find(item => item.id === id);
+        if (id && !original) throw new Error('Esta série já foi encerrada.');
         const { name, description, subcategories, difficulty, attrs, xp } = draft;
         const template = { id: id ?? crypto.randomUUID(), name, description, subcategories, difficulty, attrs, xp,
-          ...(rule ? { recurrence: validateRecurrence(rule) } : {}) };
+          ...(rule ? { recurrence: validateRecurrence(rule) } : {}),
+          ...(rule && miniMissions?.length ? { miniMissions: miniMissions.map(item => ({ ...item, done: false })) } : {}),
+          ...(rule && original?.miniProgress && miniMissions?.length ? { miniProgress: { ...original.miniProgress,
+            checked: original.miniProgress.checked.filter(id => miniMissions.some(item => item.id === id)) } } : {}) };
         return { ...next, [key]: id ? templates.map(item => item.id === id ? template : item) : [...templates, template] };
       }
       if (!id) {
@@ -357,6 +377,9 @@ form.addEventListener('submit', event => {
         throw new Error('A missão foi reaberta. Abra a edição novamente.');
       }
       const changes = original.completedAt ? details : { ...draft, difficulty: original.difficulty };
+      if (mode === 'quick-record' && original.quick && recordDay !== day(new Date(original.completedAt))) {
+        changes.createdAt = changes.completedAt = fixedTimestamp(recordDay);
+      }
       if (miniMissions) {
         const checked = new Set(original.miniMissions?.filter(item => item.done).map(item => item.id));
         changes.miniMissions = miniMissions.length ? miniMissions.map(item => ({ ...item, done: checked.has(item.id) })) : undefined;
@@ -364,6 +387,7 @@ form.addEventListener('submit', event => {
       return { ...next, missions: current.missions.map(item => item.id === id ? { ...item, ...changes } : item) };
     }, { completion: completeNow });
     editor.close();
+    if (mode === "fixed-template") showFixedList();
     if (completeNow) {
       const entry = result.next.missions.find(item => item.id === newId);
       await reward(entry, result.previous, result.next);
@@ -459,7 +483,7 @@ async function reward(mission, previous, next) {
   levelDialog.showModal();
   const closed = new Promise(resolve => levelDialog.addEventListener('close', resolve, { once: true }));
   const active = () => levelDialog.open;
-  for (const [index, step] of sequence.entries()) {
+  for (const step of sequence) {
     if (!active()) break;
     const colors = step.key === 'general' ? allColors : [attributes[step.key].color];
     levelDialog.style.setProperty('--reward-tone', step.key === 'general' ? '#bdadff' : colors[0]);
@@ -471,7 +495,7 @@ async function reward(mission, previous, next) {
     rank.textContent = step.previous.title;
     particles.replaceChildren();
     bar.max = step.previous.cost;
-    await fillBar(bar, step.previous.remaining, step.previous.cost, 650, active);
+    await fillBar(bar, step.previous.remaining, step.previous.cost, 1200, active);
     if (!active()) break;
     level.textContent = 'Nível ' + step.next.level;
     rank.textContent = step.next.title;
@@ -480,7 +504,8 @@ async function reward(mission, previous, next) {
       rank.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.22)' }, { transform: 'scale(1)' }],
         { duration: 660, easing: 'ease-in-out' });
     }
-    if (index < sequence.length - 1) await new Promise(resolve => setTimeout(resolve, 1000));
+    await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 2000))]);
+    if (active()) await fillBar(bar, step.previous.cost, 0, 600, active);
   }
   if (active()) {
     continueButton.hidden = false;
@@ -712,9 +737,12 @@ screen.addEventListener('change', event => {
     $('#journal-marker-filter').focus({ preventScroll: true });
     return;
   }
-  const journalModes = { 'journal-show-xp': 'showXp', 'journal-show-legend': 'showLegend', 'journal-show-photos': 'showPhotos' };
   if (Object.hasOwn(journalModes, id)) {
     journalFilter[journalModes[id]] = event.target.checked;
+    try {
+      localStorage.setItem(journalPrefsKey, JSON.stringify(Object.fromEntries(
+        Object.values(journalModes).map(key => [key, Boolean(journalFilter[key])]))));
+    } catch { /* The selected view still works for this session. */ }
     if (id === "journal-show-legend" && !event.target.checked) journalFilter.emotion = "";
     render();
     document.getElementById(id).focus({ preventScroll: true });
@@ -786,10 +814,13 @@ screen.addEventListener('click', event => {
   if (!button || !state) return;
   const { action, id } = button.dataset;
   const mission = state.missions.find(item => item.id === id);
+  if (action === 'mission-history' && mission?.completedAt) showMissionHistory(mission);
   if (action === 'mission-search') {
     missionSearch.open = !missionSearch.open;
     const field = $('#mission-search');
     button.parentElement.classList.toggle('is-open', missionSearch.open);
+    const examples = screen.querySelector('[data-action="mission-examples"]');
+    examples.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-expanded', String(missionSearch.open));
     button.setAttribute('aria-label', missionSearch.open ? 'Fechar busca' : 'Buscar missões');
     field.inert = !missionSearch.open;
@@ -798,6 +829,10 @@ screen.addEventListener('click', event => {
       field.value = missionSearch.query = '';
       updateMissionResults();
     }
+  }
+  if (action === 'mission-examples') {
+    if (button.getAttribute('aria-expanded') === 'true') $('#mission-examples').showModal();
+    else button.setAttribute('aria-expanded', 'true');
   }
   if (action === 'project-filter') {
     projectFilters.set(location.hash, projectFilters.get(location.hash) === id ? '' : id);
@@ -882,7 +917,7 @@ screen.addEventListener('click', event => {
   }
   if (action === 'new-daily') openEditor(null, { mode: 'daily' });
   if (action === 'edit' && mission) {
-    openEditor(mission, { mode: mission.project ? 'project' : mission.projectId ? 'task' : 'mission' });
+    openEditor(mission, { mode: mission.project ? 'project' : mission.projectId ? 'task' : mission.quick ? 'quick-record' : 'mission' });
   }
   const daily = (state.dailyMissions ?? []).find(item => item.id === id);
   if (action === 'edit-daily' && daily) openEditor(daily, { mode: 'daily' });
@@ -933,6 +968,15 @@ $('#delete-edited-mission').addEventListener('click', () => {
   const id = editing;
   if (!id || !state) return;
   const mode = editorMode;
+  if (mode === 'fixed-template') {
+    chooseConfirmation('Excluir missão fixa?', 'Os registros anteriores e o XP já recebido ficam no histórico.', async () => {
+      await save(current => ({ ...current, fixedMissions: fixedMissions(current).filter(item => item.id !== id) }));
+      editor.close();
+      showFixedList();
+      notify('Missão fixa excluída');
+    });
+    return;
+  }
   const seriesKey = { daily: 'dailyMissions', recurring: 'recurringMissions' }[mode];
   if (seriesKey) {
     const label = mode === 'daily' ? 'Cancelar diária' : 'Encerrar série';
@@ -969,6 +1013,51 @@ $('#confirm-action').addEventListener('click', () => {
   $('#confirm-dialog').close();
   if (action) void perform(action);
 });
+const subcategoryManager = $('#subcategory-manager');
+const managedAttribute = $('#subcategory-manager-attribute');
+const managedList = $('#subcategory-manager-list');
+managedAttribute.replaceChildren(...Object.entries(attributes).map(([key, attr]) => new Option(attr.name, key)));
+
+function renderSubcategoryManager() {
+  const names = subcategoryNames(state, managedAttribute.value);
+  managedList.innerHTML = names.map(name => `<form class="subcategory-manager-row" data-original="${escape(name)}">
+    <label>Nome<input name="label" maxlength="60" required value="${escape(name)}"></label>
+    <button class="soft" type="submit">Salvar</button>
+    <button class="soft danger" type="button" data-remove-subcategory>Excluir</button>
+  </form>`).join('') || '<p class="muted">Nenhuma subcategoria cadastrada.</p>';
+}
+
+$('#manage-subcategories').addEventListener('click', () => {
+  if (!state) return;
+  renderSubcategoryManager();
+  subcategoryManager.showModal();
+});
+managedAttribute.addEventListener('change', renderSubcategoryManager);
+
+async function changeManagedSubcategory(attribute, previous, replacement) {
+  if (journalFilter.category === attribute && journalFilter.subcategory === previous) journalFilter.subcategory = replacement;
+  await save(current => updateSubcategory(current, attribute, previous, replacement));
+  renderSubcategoryManager();
+  notify(replacement ? 'Subcategoria atualizada' : 'Subcategoria excluída');
+}
+
+managedList.addEventListener('submit', event => {
+  event.preventDefault();
+  const replacement = event.target.elements.label.value.trim();
+  if (!replacement) return notify('Escreva o nome da subcategoria.');
+  const previous = event.target.dataset.original;
+  const attribute = managedAttribute.value;
+  void perform(() => changeManagedSubcategory(attribute, previous, replacement));
+});
+managedList.addEventListener('click', event => {
+  const button = event.target.closest('[data-remove-subcategory]');
+  if (!button) return;
+  const previous = button.form.dataset.original;
+  const attribute = managedAttribute.value;
+  chooseConfirmation('Excluir subcategoria?', 'Ela será removida das missões e dos modelos que a usam. As missões e o XP serão preservados.',
+    () => changeManagedSubcategory(attribute, previous, ''));
+});
+
 $('#settings-button').addEventListener('click', () => {
   const fields = $('#player-form').elements;
   fields.player.value = state?.player || '';
@@ -977,7 +1066,15 @@ $('#settings-button').addEventListener('click', () => {
   const titles = unlockedTitles(totals).map(({ id, key, title }) => ({
     id, category: trackName(key), name: title,
   })).sort((a, b) => byCategory(a.category, b.category));
-  const missions = completed.map(({ id, name, attrs }) => ({
+  const byName = new Map();
+  for (const item of [...completed].reverse()) {
+    const key = item.name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+    if (!byName.has(key) || item.id === state?.favoriteMission) byName.set(key, item);
+  }
+  fields.favoriteAttribute.replaceChildren(new Option('Sem atributo favorito', ''), ...Object.entries(attributes)
+    .map(([key, attr]) => new Option(attr.icon + ' ' + attr.name, key)));
+  fields.favoriteAttribute.value = state?.favoriteAttribute ?? '';
+  const missions = [...byName.values()].map(({ id, name, attrs }) => ({
     id, name, category: attrs.map(trackName).sort(byCategory).join(' / '),
   })).sort((a, b) => byCategory(a.category, b.category) || byCategory(a.name, b.name));
   for (const [field, choices, placeholder] of [
@@ -995,9 +1092,10 @@ $('#player-form').addEventListener('submit', event => {
   const player = event.target.elements.player.value.trim();
   const favoriteTitle = event.target.elements.favoriteTitle.value;
   const favoriteMission = event.target.elements.favoriteMission.value;
+  const favoriteAttribute = event.target.elements.favoriteAttribute.value;
   if (!player) return notify('Escreva o nome do jogador.');
   void perform(async () => {
-    await save(current => ({ ...current, player, favoriteTitle: favoriteTitle || undefined,
+    await save(current => ({ ...current, player, favoriteAttribute: favoriteAttribute || undefined, favoriteTitle: favoriteTitle || undefined,
       favoriteMission: current.missions.some(item => item.id === favoriteMission && item.completedAt) ? favoriteMission : undefined }));
     settings.close();
     notify('Perfil atualizado');
@@ -1075,6 +1173,51 @@ $('#backup-file').addEventListener('change', async event => {
   });
 });
 
+const historyDate = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const historyWeekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long' });
+
+function showMissionHistory(mission) {
+  const dialog = $('#mission-history');
+  $('#mission-history-title').textContent = mission.name;
+  const key = missionHistoryKey(mission);
+  const records = state.missions.filter(item => item.completedAt && !item.sleep && !item.project && !item.projectId && missionHistoryKey(item) === key)
+    .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+  $('#mission-history-dates').replaceChildren(...records.map(item => {
+    const row = document.createElement('li');
+    row.className = 'row';
+    const date = new Date(item.completedAt);
+    const weekday = historyWeekday.format(date);
+    const label = historyDate.format(date) + ' - ' + weekday[0].toLocaleUpperCase('pt-BR') + weekday.slice(1);
+    const time = document.createElement('time');
+    time.dateTime = day(date);
+    time.textContent = label;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'soft mission-pencil';
+    edit.textContent = '✎';
+    edit.setAttribute('aria-label', 'Editar registro de ' + label);
+    edit.addEventListener('click', () => {
+      dialog.close();
+      openEditor(item, { mode: item.quick ? 'quick-record' : 'mission' });
+    });
+    row.append(time, edit);
+    return row;
+  }));
+  dialog.showModal();
+}
+
+const missionIdeas = {
+  intelligence: ['Resolver um mini caso de crédito e justificar a decisão', 'Ler uma notícia e explicar o contexto em cinco linhas', 'Fazer uma aula de SQL e salvar uma consulta'],
+  strength: ['Correr 5 km e anotar como me senti', 'Fazer uma sessão de mobilidade', 'Treinar barra e registrar as repetições'],
+  charisma: ['Convidar um amigo para um rolê com dia e lugar', 'Praticar projeção vocal por dois minutos', 'Puxar assunto a partir de algo do ambiente'],
+  creativity: ['Testar uma build do Roll of Chaos e anotar uma descoberta', 'Gravar um vídeo de 30 segundos', 'Inventar uma mecânica e desenhar como funciona'],
+  exploration: ['Conhecer uma rua que nunca visitei', 'Fotografar um detalhe de um bairro novo', 'Ver o nascer do sol num lugar bonito'],
+  vitality: ['Lavar o banheiro', 'Montar e fotografar um look', 'Escrever uma frase sobre o dia'],
+};
+$('#mission-examples-list').innerHTML = Object.entries(attributes).map(([key, {name, icon, color}]) =>
+  `<section class="card"><h3 style="color:${color}">${icon} ${name}</h3><ul class="list">
+    ${missionIdeas[key].map(title => `<li>${title}</li>`).join('')}</ul></section>`).join('');
+
 const widgetDialog = $('#widget-entry');
 const widgetForm = $('#widget-entry-form');
 const widgetError = $('#widget-entry-error');
@@ -1114,11 +1257,16 @@ widgetForm.addEventListener('submit', event => {
   });
 });
 
+document.querySelector('nav a[href="#journal"]').addEventListener('click', () => {
+  const carousel = screen.querySelector('.journal-carousel');
+  if (carousel) carousel.scrollLeft = 0;
+});
 document.querySelector('nav a[href="#status"]').addEventListener('click', () => {
   if (location.hash === '#status') render();
 });
 window.addEventListener('hashchange', () => {
   if (location.hash === '#registrar-feita') return openWidgetEntry();
+  if (currentView() === 'missions') for (const key of Object.keys(attributes)) collapsedGroups.add(key);
   render();
   window.scrollTo(0, 0);
   screen.focus({ preventScroll: true });

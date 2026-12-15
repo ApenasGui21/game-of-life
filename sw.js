@@ -1,5 +1,5 @@
 const prefix = 'gol:' + self.registration.scope + ':';
-const cacheName = prefix + 'v53';
+const cacheName = prefix + 'v58';
 const assets = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',

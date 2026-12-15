@@ -1,8 +1,8 @@
 import { attributes, missionXpOptions, journalEmotions } from './config.js';
-import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
+import { complete, day, fromDay, shift, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
 import { readPhoto, putPhoto, removePhoto, compressPhoto, encodePhoto, decodePhoto } from './photos.js';
-import { status, missions, evolution, fixedList, escape, sleepView, journalView, projectsView } from './view.js';
+import { status, missions, plannedJournalActivities, evolution, fixedList, escape, sleepView, journalView, projectsView } from './view.js';
 
 const $ = selector => document.querySelector(selector);
 const screen = $('#screen');
@@ -20,6 +20,7 @@ let missionView = 'category';
 let plannedView = 'category';
 let missionVisibility = 'open';
 const missionSearch = { open: false, query: '' };
+const missionSort = { mode: 'name', descending: false };
 const projectFilters = new Map();
 const collapsedGroups = new Set([...Object.keys(attributes), 'done', 'done-daily', 'done-random', 'done-recurring']);
 let period = 'all';
@@ -27,15 +28,16 @@ let showAttributeDescriptions = false;
 const opened = new Date();
 let sleepDate = day(opened);
 const journalModes = { 'journal-show-xp': 'showXp', 'journal-show-legend': 'showLegend', 'journal-show-photos': 'showPhotos',
-  'journal-show-done': 'showDone', 'journal-show-pending': 'showPending', 'journal-simplified': 'simplified' };
+  'journal-show-done': 'showDone', 'journal-show-pending': 'showPending', 'journal-show-records': 'showRecords',
+  'journal-show-emotions': 'showEmotions' };
 const journalPrefsKey = 'game-of-life:journal-view:' + location.pathname.replace(/index\.html$/, '');
 function journalPreferences() {
   try {
     const prefs = JSON.parse(localStorage.getItem(journalPrefsKey));
-    return Object.fromEntries(Object.values(journalModes).map(key => [key, typeof prefs?.[key] === "boolean" ? prefs[key] : key === "showDone"]));
+    return Object.fromEntries(Object.values(journalModes).map(key => [key, typeof prefs?.[key] === "boolean" ? prefs[key] : key === "showDone" || (["showRecords", "showEmotions"].includes(key) && !prefs?.simplified)]));
   } catch { return {}; }
 }
-const journalFilter = { month: day(opened).slice(0, 7), category: '', subcategory: '', showXp: false, showLegend: false, showDone: true, marker: '', recentLimit: 7, ...journalPreferences() };
+const journalFilter = { month: day(opened).slice(0, 7), category: '', subcategory: '', showXp: false, showLegend: false, showDone: true, showRecords: true, showEmotions: true, marker: '', recentLimit: 7, ...journalPreferences() };
 const sleepFilter = { period: 'week', month: opened.getMonth(), year: opened.getFullYear() };
 let toastTimer;
 let confirmAction;
@@ -63,7 +65,7 @@ function render() {
     else link.removeAttribute('aria-current');
   }
   if (state) {
-    screen.innerHTML = view === 'missions' ? missions(state, missionView, collapsedGroups, missionVisibility, missionSearch)
+    screen.innerHTML = view === 'missions' ? missions(state, missionView, collapsedGroups, missionVisibility, missionSearch, missionSort)
       : view === 'sleep' ? sleepView(state, sleepFilter, sleepDate)
       : view === 'journal' ? journalView(state, journalFilter)
       : view === 'projects' ? projectsView(state, location.hash.split('/')[1], projectFilters.get(location.hash), collapsedGroups)
@@ -190,7 +192,19 @@ function setupSubcategoryFields(mission, parent) {
 }
 
 form.addEventListener('change', event => {
-  if (event.target.name === 'attrs') syncSubcategoryFields();
+  if (event.target.name !== 'attrs') return;
+  const field = subcategoryFields.querySelector('[data-subcategory="' + event.target.value + '"]');
+  if (reducedMotion.matches) return syncSubcategoryFields();
+  const moving = [...form.children].filter(item => item.compareDocumentPosition(subcategoryFields) & Node.DOCUMENT_POSITION_PRECEDING)
+    .concat([...subcategoryFields.children].filter(item => !item.hidden && item !== field));
+  const startingPositions = moving.map(item => item.getBoundingClientRect().top);
+  syncSubcategoryFields();
+  if (!field.hidden) field.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: 'ease-out' });
+  moving.forEach((item, index) => {
+    const displacement = startingPositions[index] - item.getBoundingClientRect().top;
+    if (displacement) item.animate([{ transform: 'translateY(' + displacement + 'px)' }, { transform: 'translateY(0)' }],
+      { duration: 500, easing: 'ease-out' });
+  });
 });
 
 const recurrencePattern = form.elements.recurrencePattern;
@@ -201,13 +215,17 @@ form.elements.recurrenceWeekday.innerHTML = weekdays.map((name, index) =>
   `<option value="${index}">${name}</option>`).join('');
 function syncRecurrenceFields() {
   const usesWeekday = ['weekly', 'fortnight'].includes(recurrencePattern.value);
+  const monthly = !$('#recurrence-fields').hidden && recurrencePattern.value === 'monthly';
+  $('#recurrence-start').hidden = !monthly;
+  form.elements.recurrenceStart.required = monthly;
+  $('#recurrence-first-week').hidden = recurrencePattern.value !== 'fortnight';
   $('#recurrence-weekday').hidden = !usesWeekday;
   form.elements.recurrenceWeekday.required = !$('#recurrence-fields').hidden && usesWeekday;
 }
 recurrencePattern.addEventListener('change', syncRecurrenceFields);
 
 function syncRecordDate() {
-  const dated = ['fixed', 'quick-record'].includes(editorMode) || (!$('#complete-on-create-field').hidden && form.elements.completeOnCreate.checked);
+  const dated = editorMode === 'fixed' || form.dataset.completed === 'true' || (!$('#complete-on-create-field').hidden && form.elements.completeOnCreate.checked);
   $('#fixed-editor-date').hidden = !dated;
   form.elements.recordDay.required = dated;
 }
@@ -235,7 +253,7 @@ function addMiniMissionRow(item, focus = false) {
   });
   row.append(input, remove);
   miniEditor.append(row);
-  if (focus) input.focus();
+  if (focus) remove.focus();
 }
 
 $('#add-mini-mission').addEventListener('click', () => addMiniMissionRow(null, true));
@@ -255,7 +273,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
     'fixed-template': 'Excluir missão fixa', 'quick-record': 'Excluir registro', daily: 'Cancelar diária', recurring: 'Encerrar série', project: 'Excluir projeto', task: 'Excluir tarefa',
   }[mode] ?? (mission?.quick ? 'Excluir registro' : 'Excluir missão');
   const dated = mode === 'fixed';
-  const labels = { 'fixed-template': 'missão fixa', 'quick-record': 'registro rápido', mission: 'missão', fixed: 'missão fixa', daily: 'diária', recurring: 'recorrente', project: 'projeto', task: 'tarefa' };
+  const labels = { 'fixed-template': 'missão fixa', 'quick-record': 'registro', mission: 'missão', fixed: 'missão fixa', daily: 'diária', recurring: 'recorrente', project: 'projeto', task: 'tarefa' };
   form.reset();
   $('#mini-missions-field').hidden = !['mission', 'task', 'recurring'].includes(mode) ||
     Boolean(mission?.quick || mission?.id.includes(':'));
@@ -270,7 +288,6 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   const recurring = mode === 'recurring';
   $('#due-field').hidden = dated || mode === 'fixed-template' || mode === 'daily' || recurring || Boolean(mission?.quick);
   $('#recurrence-fields').hidden = !recurring;
-  form.elements.recurrenceStart.required = recurring;
   recurrencePattern.required = recurring;
   form.elements.recurrenceStart.value = mission?.recurrence?.start ?? day();
   recurrencePattern.value = mission?.recurrence?.pattern ?? 'weekly';
@@ -279,8 +296,10 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   $('#complete-on-create-field').hidden = mode !== 'mission' || Boolean(mission);
   $('#fixed-record-note').hidden = !dated;
   form.elements.recordNote.value = recordNote;
+  form.dataset.completed = String(Boolean(mission?.completedAt));
+  $('#record-date-label').textContent = mission?.completedAt ? 'Data de conclusão' : 'Data da atividade';
   form.elements.recordDay.max = day();
-  form.elements.recordDay.value = mode === 'quick-record' ? day(new Date(mission.completedAt)) : (dated ? quickDate.value || day() : day());
+  form.elements.recordDay.value = mission?.completedAt ? day(new Date(mission.completedAt)) : (dated ? quickDate.value || day() : day());
   syncRecordDate();
   const reward = mission?.xp ?? 25;
   const legacyOption = missionXpOptions.includes(reward) ? '' : `<option value="${reward}">${reward} XP (valor atual)</option>`;
@@ -302,7 +321,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   }
   setupSubcategoryFields(mission, parent);
   editor.showModal();
-  form.elements.name.focus();
+
 }
 
 form.addEventListener('submit', event => {
@@ -332,10 +351,12 @@ form.addEventListener('submit', event => {
   const parentId = taskParent;
   const xp = Number(form.elements.missionXp.value);
   const draft = { ...details, difficulty, attrs, xp };
-  const rule = mode === 'recurring' ? {
-    start: form.elements.recurrenceStart.value, pattern: recurrencePattern.value,
-    weekday: Number(form.elements.recurrenceWeekday.value),
-  } : null;
+  const pattern = recurrencePattern.value;
+  const weekday = Number(form.elements.recurrenceWeekday.value);
+  const following = pattern === 'fortnight' && form.elements.recurrenceFirstWeek.value === 'following';
+  const now = new Date();
+  const rule = mode === 'recurring' ? { pattern, weekday, start: pattern === 'monthly'
+    ? form.elements.recurrenceStart.value : day(following ? shift(now, 7) : now) } : null;
   if (mode === 'fixed') {
     const date = form.elements.recordDay.value;
     void perform(() => saveFixed(crypto.randomUUID(), draft, editor, date, form.elements.recordNote.value.trim()));
@@ -355,7 +376,9 @@ form.addEventListener('submit', event => {
         if (id && !original) throw new Error('Esta série já foi encerrada.');
         const { name, description, subcategories, difficulty, attrs, xp } = draft;
         const template = { id: id ?? crypto.randomUUID(), name, description, subcategories, difficulty, attrs, xp,
-          ...(rule ? { recurrence: validateRecurrence(rule) } : {}),
+          ...(rule ? { recurrence: validateRecurrence(original?.recurrence.pattern === pattern &&
+            (original.recurrence.weekday === undefined || original.recurrence.weekday === weekday) &&
+            pattern !== 'monthly' && !following ? original.recurrence : rule) } : {}),
           ...(rule && miniMissions?.length ? { miniMissions: miniMissions.map(item => ({ ...item, done: false })) } : {}),
           ...(rule && original?.miniProgress && miniMissions?.length ? { miniProgress: { ...original.miniProgress,
             checked: original.miniProgress.checked.filter(id => miniMissions.some(item => item.id === id)) } } : {}) };
@@ -377,8 +400,9 @@ form.addEventListener('submit', event => {
         throw new Error('A missão foi reaberta. Abra a edição novamente.');
       }
       const changes = original.completedAt ? details : { ...draft, difficulty: original.difficulty };
-      if (mode === 'quick-record' && original.quick && recordDay !== day(new Date(original.completedAt))) {
-        changes.createdAt = changes.completedAt = fixedTimestamp(recordDay);
+      if (original.completedAt && form.dataset.completed === 'true' && recordDay !== day(new Date(original.completedAt))) {
+        changes.completedAt = fixedTimestamp(recordDay);
+        if (changes.completedAt < original.createdAt) changes.createdAt = changes.completedAt;
       }
       if (miniMissions) {
         const checked = new Set(original.miniMissions?.filter(item => item.done).map(item => item.id));
@@ -504,7 +528,7 @@ async function reward(mission, previous, next) {
       rank.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.22)' }, { transform: 'scale(1)' }],
         { duration: 660, easing: 'ease-in-out' });
     }
-    await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 2000))]);
+    await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 1000))]);
     if (active()) await fillBar(bar, step.previous.cost, 0, 600, active);
   }
   if (active()) {
@@ -594,16 +618,23 @@ function openJournalDay(date) {
   note.textContent = entry?.text || (entry ? '' : 'Sem registro para este dia.');
   note.hidden = !note.textContent;
   const summary = journalActivity(state.missions).get(date) ?? { count: 0, xp: 0 };
-  $('#journal-title').textContent = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(fromDay(date));
+  const local = fromDay(date);
+  const weekday = historyWeekday.format(local);
+  $('#journal-title').textContent = historyDate.format(local) + ' (' + weekday[0].toLocaleUpperCase('pt-BR') + weekday.slice(1) + ')';
+  const planned = date >= day();
+  $('#journal-activity-title').textContent = planned ? 'Atividades Planejadas' : 'Atividades Concluídas';
   $('#journal-day-summary').textContent = number.format(summary.count) +
     (summary.count === 1 ? ' atividade' : ' atividades') + ' · ' + number.format(summary.xp) + ' XP';
   const completed = state.missions.filter(item => item.completedAt &&
     (item.sleep?.date ?? day(new Date(item.completedAt))) === date)
     .sort((a, b) => a.completedAt.localeCompare(b.completedAt));
+  const activities = planned ? plannedJournalActivities(state).filter(item => item.due === date) : completed;
+  if (planned) $('#journal-day-summary').textContent = activities.length ? '' : 'Nenhuma atividade com prazo para este dia.';
+  $('#journal-day-summary').hidden = planned && activities.length > 0;
   $('#journal-activities').open = false;
   const activityList = $('#journal-activity-list');
-  activityList.hidden = !completed.length;
-  activityList.replaceChildren(...completed.map(item => {
+  activityList.hidden = !activities.length;
+  activityList.replaceChildren(...activities.map(item => {
     const row = document.createElement('li');
     row.textContent = item.name;
     return row;
@@ -628,7 +659,7 @@ journalEdit.addEventListener('click', () => {
   journalSummary.hidden = true;
   journalEdit.hidden = true;
   journalForm.hidden = false;
-  journalForm.elements.note.focus();
+  $('#journal-title').focus({ preventScroll: true });
 });
 
 $('#journal-cancel-edit').addEventListener('click', () => openJournalDay(journalDate));
@@ -771,7 +802,7 @@ screen.addEventListener('change', event => {
 
 function updateMissionResults() {
   const template = document.createElement('template');
-  template.innerHTML = missions(state, missionView, collapsedGroups, missionVisibility, missionSearch);
+  template.innerHTML = missions(state, missionView, collapsedGroups, missionVisibility, missionSearch, missionSort);
   $('#mission-results').replaceWith(template.content.querySelector('#mission-results'));
 }
 
@@ -814,6 +845,13 @@ screen.addEventListener('click', event => {
   if (!button || !state) return;
   const { action, id } = button.dataset;
   const mission = state.missions.find(item => item.id === id);
+  if (action === 'mission-order' || action === 'mission-direction') {
+    if (action === 'mission-order') missionSort.mode = id;
+    else missionSort.descending = !missionSort.descending;
+    render();
+    const selector = '[data-action="' + action + '"]' + (id ? '[data-id="' + id + '"]' : '');
+    screen.querySelector(selector)?.focus({ preventScroll: true });
+  }
   if (action === 'mission-history' && mission?.completedAt) showMissionHistory(mission);
   if (action === 'mission-search') {
     missionSearch.open = !missionSearch.open;
@@ -838,6 +876,11 @@ screen.addEventListener('click', event => {
     projectFilters.set(location.hash, projectFilters.get(location.hash) === id ? '' : id);
     render();
     screen.querySelector('[data-action=project-filter][data-id=' + id + ']').focus({ preventScroll: true });
+  }
+  if (action === 'journal-customize') {
+    journalFilter.customize = !journalFilter.customize;
+    button.setAttribute('aria-pressed', String(journalFilter.customize));
+    $('#journal-customization').hidden = !journalFilter.customize;
   }
   if (action === 'journal-emotion') {
     journalFilter.emotion = journalFilter.emotion === id ? '' : id;
@@ -1003,6 +1046,20 @@ $('#delete-edited-mission').addEventListener('click', () => {
     notify(mission.project ? 'Projeto excluído' : mission.projectId ? 'Tarefa excluída' : 'Missão excluída');
   });
 });
+
+for (const dialog of document.querySelectorAll('dialog:not(#level-dialog)')) {
+  const outside = event => {
+    const box = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < box.left - 8 || event.clientX > box.right + 8 ||
+      event.clientY < box.top - 8 || event.clientY > box.bottom + 8);
+  };
+  let startedOutside = false;
+  dialog.addEventListener('pointerdown', event => { startedOutside = outside(event); });
+  dialog.addEventListener('click', event => {
+    if (startedOutside && outside(event)) dialog.close();
+    startedOutside = false;
+  });
+}
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-close]');

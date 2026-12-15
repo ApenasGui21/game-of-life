@@ -38,7 +38,7 @@
       <div id="journal-summary-tags" class="tags" hidden></div>
       <p id="journal-summary-note" class="journal-entry-text"></p>
       <details id="journal-activities" class="journal-activities">
-        <summary>Atividades concluídas</summary>
+        <summary id="journal-activity-title">Atividades concluídas</summary>
         <p id="journal-day-summary" class="muted"></p>
         <ul id="journal-activity-list" class="list"></ul>
       </details>
@@ -77,13 +77,14 @@
         <button id="add-mini-mission" class="soft" type="button">＋ Adicionar mini missão</button>
       </fieldset>
       <fieldset id="recurrence-fields" hidden><legend>Recorrência</legend>
-        <label>Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
+        <label id="recurrence-start">Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
         <label>Frequência <span class="required-mark" aria-hidden="true">*</span><select name="recurrencePattern"></select></label>
         <label id="recurrence-weekday">Dia da semana <span class="required-mark" aria-hidden="true">*</span><select name="recurrenceWeekday"></select></label>
+        <label id="recurrence-first-week" hidden>Início da recorrência<select name="recurrenceFirstWeek"><option value="next">Semana A · Próximo dia escolhido</option><option value="following">Semana B · Uma semana depois</option></select></label>
       </fieldset>
       <label id="fixed-record-note" hidden>Descrição deste registro<textarea name="recordNote" maxlength="1000" rows="2"></textarea></label>
       <label id="complete-on-create-field" class="choice" hidden><input name="completeOnCreate" type="checkbox"><span>Já concluí esta missão</span></label>
-      <label id="fixed-editor-date" hidden>Data da atividade <span class="required-mark" aria-hidden="true">*</span><input name="recordDay" type="date"></label>
+      <label id="fixed-editor-date" hidden><span id="record-date-label">Data da atividade</span> <span class="required-mark" aria-hidden="true">*</span><input name="recordDay" type="date"></label>
       <p class="required-legend"><span class="required-mark">*</span> = obrigatório</p>
       <p class="inline-error" id="form-error" role="alert"></p>
       <button id="save-mission" class="primary wide">Salvar missão</button>
@@ -93,8 +94,8 @@
   </dialog>
   <dialog id="widget-entry" aria-labelledby="widget-entry-title">
     <form id="widget-entry-form">
-      <div class="row"><h2 id="widget-entry-title">Registrar missão feita</h2><button type="button" class="soft" data-close="widget-entry">Fechar</button></div>
-      <label>Título<input name="title" maxlength="100" required autofocus></label>
+      <div class="row"><h2 id="widget-entry-title">Registrar missão feita</h2><button type="button" class="soft" data-close="widget-entry" autofocus>Fechar</button></div>
+      <label>Título<input name="title" maxlength="100" required></label>
       <label>XP<input name="xp" type="number" min="1" max="1000000" step="1" value="25" required inputmode="numeric"></label>
       <fieldset><legend>Categorias</legend><div id="widget-attributes" class="choices"></div></fieldset>
       <p id="widget-entry-error" class="inline-error" role="alert"></p>
@@ -102,7 +103,7 @@
     </form>
   </dialog>
   <dialog id="quick" aria-labelledby="quick-title">
-    <div class="row"><h2 id="quick-title">Registro rápido</h2><button type="button" class="soft" data-close="quick">Fechar</button></div>
+    <div class="row"><h2 id="quick-title">Registro</h2><button type="button" class="soft" data-close="quick">Fechar</button></div>
     <label class="quick-category">Categoria<select id="quick-category"></select></label>
     <label class="quick-category">Data da atividade<input id="quick-date" type="date" required></label>
     <label>Descrição deste registro <textarea id="quick-note" maxlength="1000" rows="2"></textarea></label>

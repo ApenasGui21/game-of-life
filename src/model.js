@@ -124,6 +124,7 @@ export const recurrenceLabels = {
   fortnight: 'A cada duas semanas (14 dias)',
   monthly: 'Mensal, no dia da data inicial',
   first: 'No primeiro dia do mês',
+  last: 'No último dia do mês',
 };
 
 export function nextRecurringOccurrence(template, missions, today = day()) {
@@ -140,7 +141,7 @@ export function nextRecurringOccurrence(template, missions, today = day()) {
     due = shift(first, steps * interval);
     advance = date => shift(date, interval);
   } else {
-    const dayOfMonth = pattern === 'first' ? 1 : anchor.getDate();
+    const dayOfMonth = pattern === 'first' ? 1 : pattern === 'last' ? 31 : anchor.getDate();
     const inMonth = (year, month) =>
       new Date(year, month, Math.min(dayOfMonth, new Date(year, month + 1, 0).getDate()));
     advance = date => inMonth(date.getFullYear(), date.getMonth() + 1);
@@ -163,7 +164,7 @@ export function recordRecurring(state, id, now = new Date()) {
   const date = day(now);
   for (const template of state.recurringMissions ?? []) {
     const item = nextRecurringOccurrence(template, state.missions, date);
-    if (item.id !== id || item.due !== date) continue;
+    if (item.id !== id) continue;
     const { recurrence, seriesId, ...mission } = item;
     const timestamp = now.toISOString();
     return { ...state, missions: [...state.missions, { ...mission, quick: true,

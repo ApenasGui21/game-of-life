@@ -1,10 +1,10 @@
 const prefix = 'gol:' + self.registration.scope + ':';
-const cacheName = prefix + 'v35';
+const cacheName = prefix + 'v48';
 const assets = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
   './icons/apple-touch.png', './src/app.js', './src/view.js', './src/model.js',
-  './src/config.js', './src/storage.js', './src/titles.js',
+  './src/photos.js', './src/config.js', './src/storage.js', './src/titles.js',
 ];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(

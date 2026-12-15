@@ -14,7 +14,7 @@
 <body>
   <header class="top shell">
     <a class="brand" href="#status"><img src="./icons/icon-192.png" alt="" width="42" height="42"> Game of Life</a>
-    <button id="settings-button" class="soft" type="button">Configurações</button>
+    <button id="settings-button" class="soft settings-icon" type="button" aria-label="Configurações" title="Configurações">⚙</button>
   </header>
   <main class="shell" id="screen" tabindex="-1"></main>
   <nav aria-label="Telas principais"><div class="nav-inner">
@@ -26,13 +26,27 @@
     <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
   </div></nav>
   <dialog id="journal-editor" aria-labelledby="journal-title">
-    <form id="journal-form">
-      <div class="row"><h2 id="journal-title"></h2><button type="button" class="soft" data-close="journal-editor">Fechar</button></div>
-      <p id="journal-day-summary" class="muted"></p>
+    <div class="row journal-dialog-header">
+      <h2 id="journal-title" tabindex="-1"></h2>
+      <div class="actions">
+        <button type="button" id="journal-edit-day" class="soft" aria-label="Editar dia" title="Editar dia">✎</button>
+        <button type="button" class="soft" data-close="journal-editor">Fechar</button>
+      </div>
+    </div>
+    <img id="journal-photo-preview" alt="Foto do dia" hidden>
+    <section id="journal-summary" class="stack">
+      <div id="journal-summary-tags" class="tags" hidden></div>
+      <p id="journal-summary-note" class="journal-entry-text"></p>
       <details id="journal-activities" class="journal-activities">
-        <summary>Atividades concluídas</summary><ul id="journal-activity-list" class="list"></ul>
+        <summary>Atividades concluídas</summary>
+        <p id="journal-day-summary" class="muted"></p>
+        <ul id="journal-activity-list" class="list"></ul>
       </details>
+    </section>
+    <form id="journal-form" hidden>
       <label>Sobre o dia<textarea name="note" rows="6" maxlength="10000" placeholder="O que aconteceu hoje?"></textarea></label>
+      <label>Foto do dia <small>(opcional)</small><input type="file" name="photo" accept="image/*"></label>
+      <button id="journal-remove-photo" type="button" class="soft" hidden>Remover foto</button>
       <fieldset><legend>Como me senti <small>(até duas emoções)</small></legend>
         <div class="choices" id="journal-emotions"></div>
       </fieldset>
@@ -42,7 +56,7 @@
           <input name="newMarkers" type="text" maxlength="300" placeholder="Academia, Jogar, Amigos">
         </label>
       </fieldset>
-      <button class="primary wide">Salvar dia</button>
+      <div class="actions"><button class="primary">Salvar dia</button><button id="journal-cancel-edit" type="button" class="soft">Cancelar edição</button></div>
     </form>
   </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
@@ -50,17 +64,25 @@
       <div class="row"><h2 id="editor-title">Nova missão</h2><button type="button" class="soft" data-close="editor">Fechar</button></div>
       <label>Nome <span class="required-mark" aria-hidden="true">*</span><input name="name" maxlength="100" required placeholder="Ex. Correr 5 km"></label>
       <label>Descrição<textarea name="description" maxlength="1000" rows="2"></textarea></label>
+      <label id="project-group-field" hidden>Grupo do projeto<input name="projectGroup" maxlength="60" list="project-group-options" placeholder="Sem grupo"><datalist id="project-group-options"></datalist></label>
       <div class="form-grid">
         <label id="due-field">Prazo<input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
         <label>Recompensa <span class="required-mark" aria-hidden="true">*</span><select name="missionXp" required></select></label>
       </div>
       <fieldset><legend>Atributos <span class="required-mark" aria-hidden="true">*</span></legend><div class="choices" id="attribute-choices"></div></fieldset>
       <div id="subcategory-fields"></div>
+      <fieldset id="mini-missions-field" hidden>
+        <legend>Mini missões</legend>
+        <div id="mini-missions-editor" class="stack"></div>
+        <button id="add-mini-mission" class="soft" type="button">＋ Adicionar mini missão</button>
+      </fieldset>
       <fieldset id="recurrence-fields" hidden><legend>Recorrência</legend>
         <label>Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
         <label>Frequência <span class="required-mark" aria-hidden="true">*</span><select name="recurrencePattern"></select></label>
         <label id="recurrence-weekday">Dia da semana <span class="required-mark" aria-hidden="true">*</span><select name="recurrenceWeekday"></select></label>
       </fieldset>
+      <label id="fixed-record-note" hidden>Descrição deste registro<textarea name="recordNote" maxlength="1000" rows="2"></textarea></label>
+      <label id="complete-on-create-field" class="choice" hidden><input name="completeOnCreate" type="checkbox"><span>Já concluí esta missão</span></label>
       <label id="fixed-editor-date" hidden>Data da atividade <span class="required-mark" aria-hidden="true">*</span><input name="recordDay" type="date"></label>
       <p class="required-legend"><span class="required-mark">*</span> = obrigatório</p>
       <p class="inline-error" id="form-error" role="alert"></p>
@@ -69,10 +91,21 @@
       <button id="delete-edited-mission" type="button" class="soft danger wide" hidden>Excluir missão</button>
     </form>
   </dialog>
+  <dialog id="widget-entry" aria-labelledby="widget-entry-title">
+    <form id="widget-entry-form">
+      <div class="row"><h2 id="widget-entry-title">Registrar missão feita</h2><button type="button" class="soft" data-close="widget-entry">Fechar</button></div>
+      <label>Título<input name="title" maxlength="100" required autofocus></label>
+      <label>XP<input name="xp" type="number" min="1" max="1000000" step="1" value="25" required inputmode="numeric"></label>
+      <fieldset><legend>Categorias</legend><div id="widget-attributes" class="choices"></div></fieldset>
+      <p id="widget-entry-error" class="inline-error" role="alert"></p>
+      <button class="primary wide">Salvar como concluída</button>
+    </form>
+  </dialog>
   <dialog id="quick" aria-labelledby="quick-title">
     <div class="row"><h2 id="quick-title">Registro rápido</h2><button type="button" class="soft" data-close="quick">Fechar</button></div>
     <label class="quick-category">Categoria<select id="quick-category"></select></label>
     <label class="quick-category">Data da atividade<input id="quick-date" type="date" required></label>
+    <label>Descrição deste registro <textarea id="quick-note" maxlength="1000" rows="2"></textarea></label>
     <div class="stack" id="quick-list"></div>
     <button class="soft wide" id="new-fixed">＋ Criar fixa e concluir</button>
   </dialog>
@@ -80,12 +113,14 @@
     <div class="row"><h2 id="settings-title">Configurações</h2><button type="button" class="soft" data-close="settings">Fechar</button></div>
     <form id="player-form">
       <label>Nome do jogador<input name="player" maxlength="40" required></label>
-      <button class="primary wide">Salvar nome</button>
+      <label>Título favorito<select name="favoriteTitle"></select></label>
+      <label>Missão concluída favorita<select name="favoriteMission"></select></label>
+      <button class="primary wide">Salvar perfil</button>
     </form>
     <section class="backup">
       <h3>Backup do progresso</h3>
       <p class="muted">Importar um arquivo substitui o progresso deste aparelho.</p>
-      <div class="actions"><button id="export" class="soft">Exportar backup</button><button id="import" class="soft">Importar backup</button></div>
+      <div class="actions"><button id="export" class="soft">Exportar backup</button><button id="export-without-photos" class="soft">Exportar sem fotos</button><button id="import" class="soft">Importar backup</button></div>
       <input id="backup-file" type="file" accept=".json,application/json" hidden>
     </section>
     <p class="muted" id="offline-status" role="status"></p>

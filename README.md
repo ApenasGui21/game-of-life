@@ -2,7 +2,7 @@
 
 Aplicativo de evolução pessoal para cadastrar missões, ganhar XP e acompanhar seis atributos e o nível geral. O mesmo código abre no navegador e pode ser instalado no celular como PWA.
 
-## 1. Testar no computador!
+## 1. Testar no computador
 
 Extraia o ZIP. Abra um terminal na pasta que contém `index.html` e rode:
 

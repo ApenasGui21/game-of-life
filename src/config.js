@@ -139,15 +139,15 @@ export const randomMissions = [
 ];
 
 export const journalEmotions = {
-  happy: { label: 'Alegria', color: '#f7d36a' },
-  calm: { label: 'Tranquilidade', color: '#74dcc5' },
-  excited: { label: 'Animação', color: '#ffa866' },
+  happy: { label: 'Alegria', color: '#F5CB62' },
+  calm: { label: 'Tranquilidade', color: '#A7C98A' },
+  excited: { label: 'Animação', color: '#ffa866', retired: true },
   proud: { label: 'Orgulho', color: '#c2a2ff', retired: true },
-  sad: { label: 'Tristeza', color: '#8caeff' },
-  anxious: { label: 'Ansiedade', color: '#eda5d0' },
-  frustrated: { label: 'Frustração', color: '#ff8d9a' },
-  tired: { label: 'Cansaço', color: '#b7c4d4' },
-  indifferent: { label: 'Indiferença', color: '#a6a79c' },
-  angry: { label: 'Raiva', color: '#ff6e63' },
-  confused: { label: 'Confusão', color: '#b7a0ff' },
+  sad: { label: 'Tristeza', color: '#4D8FFF' },
+  anxious: { label: 'Ansiedade', color: '#B197ED' },
+  frustrated: { label: 'Frustração', color: '#E99A62' },
+  tired: { label: 'Cansaço', color: '#9DADC5' },
+  indifferent: { label: 'Indiferença', color: '#a6a79c', retired: true },
+  angry: { label: 'Raiva', color: '#F07373' },
+  confused: { label: 'Confusão', color: '#A0A0A0' },
 };

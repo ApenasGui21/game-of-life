@@ -18,7 +18,7 @@ const fixedExamples = [
 
 export const fixedMissions = state => state.fixedMissions ?? fixedExamples;
 
-export function recordFixed(state, templateId, entryId, timestamp, draft) {
+export function recordFixed(state, templateId, entryId, timestamp, draft, entryDescription) {
   if (state.missions.some(mission => mission.id === entryId)) return state;
   const templates = fixedMissions(state);
   const template = draft
@@ -28,7 +28,7 @@ export function recordFixed(state, templateId, entryId, timestamp, draft) {
     : templates.find(item => item.id === templateId);
   if (!template || (draft && templates.some(item => item.id === templateId))) return state;
   const entry = {
-    ...template, id: entryId, due: '', quick: true,
+    ...template, description: entryDescription ?? template.description, id: entryId, due: '', quick: true,
     createdAt: timestamp, completedAt: timestamp,
   };
   return {
@@ -227,6 +227,18 @@ export function summarize(missions, baseline = []) {
   return { completed, levels, totals };
 }
 
+export function unlockedTitles(totals) {
+  return Object.entries(titles).flatMap(([key, names]) => names.slice(0, progress(totals[key] ?? 0, key).level)
+    .map((title, index) => ({ id: key + ":" + (index + 1), title, key })));
+}
+
+export function setMiniMission(state, missionId, miniId, done) {
+  return { ...state, missions: state.missions.map(mission =>
+    mission.id === missionId && !mission.completedAt && mission.miniMissions?.some(item => item.id === miniId)
+      ? { ...mission, miniMissions: mission.miniMissions.map(item => item.id === miniId ? { ...item, done } : item) }
+      : mission) };
+}
+
 export function complete(state, id, date = new Date().toISOString()) {
   const mission = state.missions.find(item => item.id === id);
   if (!mission || mission.completedAt || (mission.project && !projectReady(state.missions, id))) return state;
@@ -290,6 +302,7 @@ function validJournalEntry(date, entry) {
     entry.text.length <= 10000 && Array.isArray(entry.emotions) && entry.emotions.length <= 2 &&
     new Set(entry.emotions).size === entry.emotions.length &&
     entry.emotions.every(key => Object.hasOwn(journalEmotions, key)) &&
+    (entry.photoId === undefined || (typeof entry.photoId === "string" && /^[a-z0-9-]{1,80}$/i.test(entry.photoId))) &&
     (entry.markers === undefined || (Array.isArray(entry.markers) && entry.markers.every(markerName))));
 }
 
@@ -305,8 +318,8 @@ export function saveJournalEntry(state, date, entry) {
     if (!names.has(key)) names.set(key, name);
     markers.add(names.get(key));
   }
-  if (text || entry.emotions.length || markers.size) {
-    journal[date] = { text, emotions: [...entry.emotions], ...(markers.size ? { markers: [...markers] } : {}) };
+  if (text || entry.emotions.length || markers.size || entry.photoId) {
+    journal[date] = { text, emotions: [...entry.emotions], ...(entry.photoId ? { photoId: entry.photoId } : {}), ...(markers.size ? { markers: [...markers] } : {}) };
   } else delete journal[date];
   return { ...state, journal, ...(names.size ? { journalMarkers: [...names.values()] } : {}) };
 }
@@ -359,16 +372,26 @@ export function parseBackup(raw) {
       const label = item.subcategories?.[key];
       return typeof label === 'string' && label.trim() && label.length <= 60 ? [[key, label]] : [];
     }));
+    const miniMissions = item.miniMissions;
+    if (miniMissions !== undefined && (!Array.isArray(miniMissions) ||
+      miniMissions.some(mini => !mini || typeof mini.id !== 'string' || !mini.id ||
+        typeof mini.title !== 'string' || !mini.title.trim() || mini.title.length > 100 || typeof mini.done !== 'boolean') ||
+      new Set(miniMissions.map(mini => mini.id)).size !== miniMissions.length)) {
+      throw new Error('O backup contém uma mini missão inválida.');
+    }
     return { id, name, description, due, difficulty, xp, attrs, createdAt, completedAt,
+      ...(miniMissions?.length ? { miniMissions: miniMissions.map(({ id, title, done }) => ({ id, title, done })) } : {}),
       ...(item.quick ? { quick: true } : {}),
       ...(sleep ? { sleep } : {}),
       ...(Object.keys(subcategories).length ? { subcategories } : {}),
       ...(item.project === true ? { project: true, ...(typeof item.nextTaskId === 'string' ? { nextTaskId: item.nextTaskId } : {}) } : {}),
-      ...(typeof item.projectId === 'string' ? { projectId: item.projectId } : {}) };
+      ...(typeof item.projectId === 'string' ? { projectId: item.projectId, ...(typeof item.projectGroup === "string" && item.projectGroup.trim() && item.projectGroup.length <= 60 ? { projectGroup: item.projectGroup.trim() } : {}) } : {}) };
   };
   const ids = new Set();
   const missions = data.missions.map(item => readMission(item, ids));
   const restored = { version: 1, player: data.player, missions };
+  if (missions.some(item => item.completedAt && item.id === data.favoriteMission)) restored.favoriteMission = data.favoriteMission;
+  if (typeof data.favoriteTitle === "string" && /^(general|[a-z]+):[1-9][0-9]*$/.test(data.favoriteTitle)) restored.favoriteTitle = data.favoriteTitle;
   const projects = new Map(missions.filter(item => item.project).map(item => [item.id, item]));
   for (const item of missions) {
     if (!item.projectId) continue;
@@ -416,6 +439,7 @@ export function parseBackup(raw) {
     restored.journal = Object.fromEntries(Object.entries(data.journal).map(([date, entry]) => {
       if (!validJournalEntry(date, entry)) throw new Error('O backup contém uma anotação inválida.');
       return [date, { text: entry.text, emotions: entry.emotions,
+        ...(entry.photoId ? { photoId: entry.photoId } : {}),
         ...(entry.markers?.length ? { markers: [...new Set(entry.markers)] } : {}) }];
     }));
   }

@@ -1,6 +1,7 @@
 import { attributes, missionXpOptions, journalEmotions } from './config.js';
-import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, trackName } from './model.js';
+import { complete, day, fromDay, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, trackName, unlockedTitles, setMiniMission } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
+import { readPhoto, putPhoto, removePhoto, compressPhoto, encodePhoto, decodePhoto } from './photos.js';
 import { status, missions, evolution, fixedList, escape, sleepView, journalView, projectsView } from './view.js';
 
 const $ = selector => document.querySelector(selector);
@@ -17,13 +18,15 @@ let state;
 let editing = null;
 let missionView = 'category';
 let plannedView = 'category';
-let missionVisibility = 'all';
+let missionVisibility = 'open';
+const missionSearch = { open: false, query: '' };
+const projectFilters = new Map();
 const collapsedGroups = new Set(['done', 'done-daily', 'done-random', 'done-recurring']);
 let period = 'all';
 let showAttributeDescriptions = false;
 const opened = new Date();
 let sleepDate = day(opened);
-const journalFilter = { month: day(opened).slice(0, 7), category: '', subcategory: '', showXp: false, marker: '', recentLimit: 7 };
+const journalFilter = { month: day(opened).slice(0, 7), category: '', subcategory: '', showXp: false, showLegend: false, marker: '', recentLimit: 7 };
 const sleepFilter = { period: 'week', month: opened.getMonth(), year: opened.getFullYear() };
 let toastTimer;
 let confirmAction;
@@ -44,16 +47,28 @@ function currentView() {
 function render() {
   const view = currentView();
   const version = ++statusRender;
+  const scroll = screen.querySelector('.journal-carousel')?.scrollLeft ?? 0;
+  for (const img of screen.querySelectorAll('[data-photo-id][src]')) URL.revokeObjectURL(img.src);
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === '#' + view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   if (state) {
-    screen.innerHTML = view === 'missions' ? missions(state, missionView, collapsedGroups, missionVisibility)
+    screen.innerHTML = view === 'missions' ? missions(state, missionView, collapsedGroups, missionVisibility, missionSearch)
       : view === 'sleep' ? sleepView(state, sleepFilter, sleepDate)
       : view === 'journal' ? journalView(state, journalFilter)
-      : view === 'projects' ? projectsView(state, location.hash.split('/')[1])
+      : view === 'projects' ? projectsView(state, location.hash.split('/')[1], projectFilters.get(location.hash), collapsedGroups)
       : view === 'status' ? status(state, showAttributeDescriptions) : views[view](state, period);
+    if (view === 'journal') {
+      const carousel = screen.querySelector('.journal-carousel');
+      if (carousel) carousel.scrollLeft = scroll;
+      for (const img of screen.querySelectorAll('[data-photo-id]')) {
+        img.loading = 'lazy';
+        readPhoto(img.dataset.photoId).then(blob => {
+          if (blob && img.isConnected) img.src = URL.createObjectURL(blob);
+        }).catch(() => {});
+      }
+    }
     if (view === 'sleep') {
       for (const wheel of screen.querySelectorAll('[data-wheel]')) {
         setWheelValue(wheel, Number(wheel.getAttribute('aria-valuenow')));
@@ -108,11 +123,11 @@ const subcategoryFields = $('#subcategory-fields');
 
 $('#new-fixed').addEventListener('click', () => {
   quick.close();
-  openEditor(null, { mode: 'fixed', fixedCategory: quickCategory.value });
+  openEditor(null, { mode: 'fixed', fixedCategory: quickCategory.value, recordNote: $("#quick-note").value });
 });
 $('#quick-list').addEventListener('click', event => {
   const button = event.target.closest('[data-template]');
-  if (button) void perform(() => saveFixed(button.dataset.template, null, quick, quickDate.value));
+  if (button) void perform(() => saveFixed(button.dataset.template, null, quick, quickDate.value, $("#quick-note").value.trim()));
 });
 
 function withSubcategories(current, labels) {
@@ -124,11 +139,11 @@ function withSubcategories(current, labels) {
   return { ...current, subcategories };
 }
 
-async function saveFixed(templateId, draft, dialog, date) {
+async function saveFixed(templateId, draft, dialog, date, description) {
   const id = crypto.randomUUID();
   const timestamp = fixedTimestamp(date);
   const result = await save(current =>
-    recordFixed(withSubcategories(current, draft?.subcategories), templateId, id, timestamp, draft),
+    recordFixed(withSubcategories(current, draft?.subcategories), templateId, id, timestamp, draft, description),
     { completion: true });
   const entry = result.next.missions.find(item => item.id === id);
   if (!entry) throw new Error('Não foi possível registrar essa missão fixa.');
@@ -175,7 +190,41 @@ function syncRecurrenceFields() {
 }
 recurrencePattern.addEventListener('change', syncRecurrenceFields);
 
-function openEditor(mission, { mode = 'mission', fixedCategory, parent } = {}) {
+function syncRecordDate() {
+  const dated = editorMode === 'fixed' || (!$('#complete-on-create-field').hidden && form.elements.completeOnCreate.checked);
+  $('#fixed-editor-date').hidden = !dated;
+  form.elements.recordDay.required = dated;
+}
+form.elements.completeOnCreate.addEventListener('change', syncRecordDate);
+
+const miniEditor = $('#mini-missions-editor');
+
+function addMiniMissionRow(item, focus = false) {
+  const row = document.createElement('div');
+  row.className = 'mini-editor-row';
+  row.dataset.miniId = item?.id ?? crypto.randomUUID();
+  const input = document.createElement('input');
+  input.placeholder = 'Título da mini missão';
+  input.setAttribute('aria-label', 'Título da mini missão');
+  input.maxLength = 100;
+  input.value = item?.title ?? '';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'soft';
+  remove.textContent = '×';
+  remove.setAttribute('aria-label', 'Remover mini missão');
+  remove.addEventListener('click', () => {
+    row.remove();
+    $('#add-mini-mission').focus();
+  });
+  row.append(input, remove);
+  miniEditor.append(row);
+  if (focus) input.focus();
+}
+
+$('#add-mini-mission').addEventListener('click', () => addMiniMissionRow(null, true));
+
+function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNote = '' } = {}) {
   if (!state) return;
   editorMode = mode;
   taskParent = parent?.id ?? mission?.projectId ?? null;
@@ -192,6 +241,16 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent } = {}) {
   const dated = mode === 'fixed';
   const labels = { mission: 'missão', fixed: 'missão fixa', daily: 'diária', recurring: 'recorrente', project: 'projeto', task: 'tarefa' };
   form.reset();
+  $('#mini-missions-field').hidden = !['mission', 'task'].includes(mode) ||
+    Boolean(mission?.quick || mission?.id.includes(':'));
+  miniEditor.replaceChildren();
+  if (!$('#mini-missions-field').hidden) {
+    for (const item of mission?.miniMissions ?? []) addMiniMissionRow(item);
+  }
+  $("#project-group-field").hidden = mode !== "task";
+  form.elements.projectGroup.value = mission?.projectGroup ?? "";
+  const groups = new Set(state.missions.filter(item => item.projectId === taskParent).map(item => item.projectGroup).filter(Boolean));
+  $("#project-group-options").replaceChildren(...[...groups].map(group => new Option(group)));
   const recurring = mode === 'recurring';
   $('#due-field').hidden = dated || mode === 'daily' || recurring || Boolean(mission?.quick);
   $('#recurrence-fields').hidden = !recurring;
@@ -201,10 +260,12 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent } = {}) {
   recurrencePattern.value = mission?.recurrence?.pattern ?? 'weekly';
   form.elements.recurrenceWeekday.value = String(mission?.recurrence?.weekday ?? new Date().getDay());
   syncRecurrenceFields();
-  $('#fixed-editor-date').hidden = !dated;
-  form.elements.recordDay.required = dated;
+  $('#complete-on-create-field').hidden = mode !== 'mission' || Boolean(mission);
+  $('#fixed-record-note').hidden = !dated;
+  form.elements.recordNote.value = recordNote;
   form.elements.recordDay.max = day();
-  form.elements.recordDay.value = quickDate.value || day();
+  form.elements.recordDay.value = dated ? quickDate.value || day() : day();
+  syncRecordDate();
   const reward = mission?.xp ?? 25;
   const legacyOption = missionXpOptions.includes(reward) ? '' : `<option value="${reward}">${reward} XP (valor atual)</option>`;
   form.elements.missionXp.innerHTML = missionXpOptions.map(xp =>
@@ -242,8 +303,13 @@ form.addEventListener('submit', event => {
     const label = newLabel || field.querySelector('select').value;
     return label ? [[key, label]] : [];
   }));
-  const details = { name, description: form.elements.description.value.trim(), due: form.elements.due.value,
+  const details = { ...(editorMode === "task" ? { projectGroup: form.elements.projectGroup.value.trim() || undefined } : {}), name, description: form.elements.description.value.trim(), due: form.elements.due.value,
     subcategories: Object.keys(subcategories).length ? subcategories : undefined };
+  const miniMissions = $('#mini-missions-field').hidden ? null :
+    [...miniEditor.children].flatMap(row => {
+      const title = row.querySelector('input').value.trim();
+      return title ? [{ id: row.dataset.miniId, title }] : [];
+    });
   const difficulty = 'easy';
   const id = editing;
   const mode = editorMode;
@@ -256,11 +322,15 @@ form.addEventListener('submit', event => {
   } : null;
   if (mode === 'fixed') {
     const date = form.elements.recordDay.value;
-    void perform(() => saveFixed(crypto.randomUUID(), draft, editor, date));
+    void perform(() => saveFixed(crypto.randomUUID(), draft, editor, date, form.elements.recordNote.value.trim()));
     return;
   }
+  const completeNow = mode === 'mission' && !id && form.elements.completeOnCreate.checked;
+  const recordDay = form.elements.recordDay.value;
   void perform(async () => {
-    await save(current => {
+    const completedAt = completeNow ? fixedTimestamp(recordDay) : null;
+    const newId = id ?? crypto.randomUUID();
+    const result = await save(current => {
       const next = withSubcategories(current, details.subcategories);
       if (mode === 'daily' || mode === 'recurring') {
         const key = mode === 'daily' ? 'dailyMissions' : 'recurringMissions';
@@ -275,9 +345,10 @@ form.addEventListener('submit', event => {
         const parent = current.missions.find(item => item.id === parentId && item.project);
         if (parentId && (!parent || parent.completedAt)) throw new Error('O projeto não está disponível para novas tarefas.');
         return { ...next, missions: [...current.missions, {
-          ...draft, ...(mode === 'project' ? { project: true } : {}),
+          ...draft, ...(miniMissions?.length ? { miniMissions: miniMissions.map(item => ({ ...item, done: false })) } : {}),
+          ...(mode === 'project' ? { project: true } : {}),
           ...(parent ? { projectId: parent.id } : {}),
-          id: crypto.randomUUID(), createdAt: new Date().toISOString(), completedAt: null,
+          id: newId, createdAt: completedAt ?? new Date().toISOString(), completedAt,
         }] };
       }
       const original = current.missions.find(item => item.id === id);
@@ -286,10 +357,17 @@ form.addEventListener('submit', event => {
         throw new Error('A missão foi reaberta. Abra a edição novamente.');
       }
       const changes = original.completedAt ? details : { ...draft, difficulty: original.difficulty };
+      if (miniMissions) {
+        const checked = new Set(original.miniMissions?.filter(item => item.done).map(item => item.id));
+        changes.miniMissions = miniMissions.length ? miniMissions.map(item => ({ ...item, done: checked.has(item.id) })) : undefined;
+      }
       return { ...next, missions: current.missions.map(item => item.id === id ? { ...item, ...changes } : item) };
-    });
+    }, { completion: completeNow });
     editor.close();
-    notify(id ? 'Alterações salvas' : 'Cadastro salvo');
+    if (completeNow) {
+      const entry = result.next.missions.find(item => item.id === newId);
+      await reward(entry, result.previous, result.next);
+    } else notify(id ? 'Alterações salvas' : 'Cadastro salvo');
   });
 });
 
@@ -417,6 +495,39 @@ const journalEditor = $('#journal-editor');
 const journalForm = $('#journal-form');
 const journalChoices = $('#journal-emotions');
 let journalDate;
+let journalPhotoRemoved = false;
+let photoPreviewVersion = 0;
+const photoPreview = $('#journal-photo-preview');
+const photoInput = journalForm.elements.photo;
+const removePhotoButton = $('#journal-remove-photo');
+
+function showPhotoPreview(blob) {
+  if (photoPreview.hasAttribute('src')) URL.revokeObjectURL(photoPreview.src);
+  photoPreview.removeAttribute('src');
+  photoPreview.hidden = !blob;
+  if (blob) photoPreview.src = URL.createObjectURL(blob);
+}
+
+photoInput.addEventListener('change', () => {
+  const file = photoInput.files[0];
+  if (!file) return;
+  photoPreviewVersion++;
+  showPhotoPreview(file);
+  removePhotoButton.hidden = false;
+});
+
+removePhotoButton.addEventListener('click', () => {
+  journalPhotoRemoved = true;
+  photoPreviewVersion++;
+  photoInput.value = '';
+  showPhotoPreview();
+  removePhotoButton.hidden = true;
+});
+
+journalEditor.addEventListener('close', () => {
+  photoPreviewVersion++;
+  showPhotoPreview();
+});
 
 
 function limitJournalEmotions() {
@@ -426,9 +537,58 @@ function limitJournalEmotions() {
 }
 journalChoices.addEventListener('change', limitJournalEmotions);
 
+const journalSummary = $('#journal-summary');
+const journalEdit = $('#journal-edit-day');
+
 function openJournalDay(date) {
+  journalSummary.hidden = false;
+  journalForm.hidden = true;
+  journalEdit.hidden = false;
   journalDate = date;
   const entry = state.journal?.[date];
+  const previewVersion = ++photoPreviewVersion;
+  photoInput.value = '';
+  journalPhotoRemoved = false;
+  showPhotoPreview();
+  removePhotoButton.hidden = !entry?.photoId;
+  if (entry?.photoId) {
+    readPhoto(entry.photoId).then(blob => {
+      if (previewVersion === photoPreviewVersion) showPhotoPreview(blob);
+    }).catch(() => notify('Não foi possível carregar a foto.'));
+  }
+  const summaryTags = $('#journal-summary-tags');
+  summaryTags.innerHTML = [
+    ...(entry?.emotions ?? []).map(key => {
+      const { label, color } = journalEmotions[key];
+      return `<span class="journal-emotion" style="--tone:${color}">${label}</span>`;
+    }),
+    ...(entry?.markers ?? []).map(name => `<span class="journal-marker">${escape(name)}</span>`),
+  ].join('');
+  summaryTags.hidden = !summaryTags.children.length;
+  const note = $('#journal-summary-note');
+  note.textContent = entry?.text || (entry ? '' : 'Sem registro para este dia.');
+  note.hidden = !note.textContent;
+  const summary = journalActivity(state.missions).get(date) ?? { count: 0, xp: 0 };
+  $('#journal-title').textContent = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(fromDay(date));
+  $('#journal-day-summary').textContent = number.format(summary.count) +
+    (summary.count === 1 ? ' atividade' : ' atividades') + ' · ' + number.format(summary.xp) + ' XP';
+  const completed = state.missions.filter(item => item.completedAt &&
+    (item.sleep?.date ?? day(new Date(item.completedAt))) === date)
+    .sort((a, b) => a.completedAt.localeCompare(b.completedAt));
+  $('#journal-activities').open = false;
+  const activityList = $('#journal-activity-list');
+  activityList.hidden = !completed.length;
+  activityList.replaceChildren(...completed.map(item => {
+    const row = document.createElement('li');
+    row.textContent = item.name;
+    return row;
+  }));
+  if (!journalEditor.open) journalEditor.showModal();
+  $('#journal-title').focus({ preventScroll: true });
+}
+
+journalEdit.addEventListener('click', () => {
+  const entry = state.journal?.[journalDate];
   journalForm.elements.note.value = entry?.text ?? '';
   journalForm.elements.newMarkers.value = '';
   $('#journal-marker-choices').innerHTML = journalMarkerNames(state).map(name =>
@@ -440,24 +600,13 @@ function openJournalDay(date) {
       <input type="checkbox" name="emotion" value="${key}"${selectedEmotions.includes(key) ? ' checked' : ''}><span>${emotion.label}</span>
     </label>`).join('');
   limitJournalEmotions();
-  const summary = journalActivity(state.missions).get(date) ?? { count: 0, xp: 0 };
-  $('#journal-title').textContent = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(fromDay(date));
-  $('#journal-day-summary').textContent = number.format(summary.count) +
-    (summary.count === 1 ? ' atividade' : ' atividades') + ' · ' + number.format(summary.xp) + ' XP';
-  const completed = state.missions.filter(item => item.completedAt &&
-    (item.sleep?.date ?? day(new Date(item.completedAt))) === date)
-    .sort((a, b) => a.completedAt.localeCompare(b.completedAt));
-  const activityPanel = $('#journal-activities');
-  activityPanel.hidden = !completed.length;
-  activityPanel.open = true;
-  $('#journal-activity-list').replaceChildren(...completed.map(item => {
-    const row = document.createElement('li');
-    row.textContent = item.name;
-    return row;
-  }));
-  journalEditor.showModal();
+  journalSummary.hidden = true;
+  journalEdit.hidden = true;
+  journalForm.hidden = false;
   journalForm.elements.note.focus();
-}
+});
+
+$('#journal-cancel-edit').addEventListener('click', () => openJournalDay(journalDate));
 
 journalForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -466,9 +615,23 @@ journalForm.addEventListener('submit', event => {
   const markers = [...data.getAll('marker'), ...data.get('newMarkers').split(',').map(item => item.trim()).filter(Boolean)];
   const entry = { text: data.get('note'), emotions: data.getAll('emotion'), markers };
   void perform(async () => {
-    await save(current => saveJournalEntry(current, date, entry));
-    journalEditor.close();
-    screen.querySelector('[data-action="journal-day"][data-id="' + date + '"]')?.focus({ preventScroll: true });
+    const file = photoInput.files[0];
+    const remove = journalPhotoRemoved;
+    const photoId = file ? crypto.randomUUID() : undefined;
+    if (file) await putPhoto(photoId, await compressPhoto(file));
+    let replaced;
+    try {
+      await save(current => {
+        const previous = current.journal?.[date]?.photoId;
+        if (file || remove) replaced = previous;
+        return saveJournalEntry(current, date, { ...entry, photoId: file || remove ? photoId : previous });
+      });
+    } catch (error) {
+      if (photoId) await removePhoto(photoId).catch(() => {});
+      throw error;
+    }
+    if (replaced) await removePhoto(replaced).catch(() => {});
+    openJournalDay(date);
     notify('Diário salvo');
   });
 });
@@ -549,10 +712,12 @@ screen.addEventListener('change', event => {
     $('#journal-marker-filter').focus({ preventScroll: true });
     return;
   }
-  if (id === 'journal-show-xp') {
-    journalFilter.showXp = event.target.checked;
+  const journalModes = { 'journal-show-xp': 'showXp', 'journal-show-legend': 'showLegend', 'journal-show-photos': 'showPhotos' };
+  if (Object.hasOwn(journalModes, id)) {
+    journalFilter[journalModes[id]] = event.target.checked;
+    if (id === "journal-show-legend" && !event.target.checked) journalFilter.emotion = "";
     render();
-    $('#journal-show-xp').focus({ preventScroll: true });
+    document.getElementById(id).focus({ preventScroll: true });
     return;
   }
   if (id === 'journal-category' || id === 'journal-subcategory') {
@@ -576,7 +741,32 @@ screen.addEventListener('change', event => {
 
 });
 
+function updateMissionResults() {
+  const template = document.createElement('template');
+  template.innerHTML = missions(state, missionView, collapsedGroups, missionVisibility, missionSearch);
+  $('#mission-results').replaceWith(template.content.querySelector('#mission-results'));
+}
+
+screen.addEventListener('input', event => {
+  if (event.target.id !== 'mission-search') return;
+  missionSearch.query = event.target.value;
+  updateMissionResults();
+});
+
+screen.addEventListener('change', event => {
+  const input = event.target;
+  const { miniId, parentId } = input.dataset;
+  if (!miniId || !state) return;
+  const done = input.checked;
+  void perform(async () => {
+    await save(current => setMiniMission(current, parentId, miniId, done));
+    [...screen.querySelectorAll('[data-mini-id]')].find(item =>
+      item.dataset.miniId === miniId && item.dataset.parentId === parentId)?.focus({ preventScroll: true });
+  });
+});
+
 screen.addEventListener('toggle', event => {
+  if (currentView() === 'missions' && missionSearch.query.trim()) return;
   const group = event.target.dataset?.group;
   if (!group) return;
   if (event.target.open) collapsedGroups.delete(group);
@@ -596,6 +786,29 @@ screen.addEventListener('click', event => {
   if (!button || !state) return;
   const { action, id } = button.dataset;
   const mission = state.missions.find(item => item.id === id);
+  if (action === 'mission-search') {
+    missionSearch.open = !missionSearch.open;
+    const field = $('#mission-search');
+    button.parentElement.classList.toggle('is-open', missionSearch.open);
+    button.setAttribute('aria-expanded', String(missionSearch.open));
+    button.setAttribute('aria-label', missionSearch.open ? 'Fechar busca' : 'Buscar missões');
+    field.inert = !missionSearch.open;
+    if (missionSearch.open) field.focus();
+    else {
+      field.value = missionSearch.query = '';
+      updateMissionResults();
+    }
+  }
+  if (action === 'project-filter') {
+    projectFilters.set(location.hash, projectFilters.get(location.hash) === id ? '' : id);
+    render();
+    screen.querySelector('[data-action=project-filter][data-id=' + id + ']').focus({ preventScroll: true });
+  }
+  if (action === 'journal-emotion') {
+    journalFilter.emotion = journalFilter.emotion === id ? '' : id;
+    render();
+    screen.querySelector('[data-action="journal-emotion"][data-id="' + id + '"]')?.focus({ preventScroll: true });
+  }
   if (action === 'journal-more') {
     const firstNew = journalFilter.recentLimit;
     journalFilter.recentLimit += 10;
@@ -607,6 +820,8 @@ screen.addEventListener('click', event => {
     const month = fromDay(journalFilter.month + '-01');
     month.setMonth(month.getMonth() + Number(id));
     journalFilter.month = day(month).slice(0, 7);
+    const carousel = screen.querySelector(".journal-carousel");
+    if (carousel) carousel.scrollLeft = 0;
     render();
     screen.querySelector('[data-action="journal-month"][data-id="' + id + '"]')?.focus({ preventScroll: true });
   }
@@ -637,6 +852,7 @@ screen.addEventListener('click', event => {
   if (action === 'quick') {
     quickDate.max = day();
     quickDate.value = day();
+    $("#quick-note").value = "";
     showFixedList();
     quick.showModal();
   }
@@ -754,22 +970,54 @@ $('#confirm-action').addEventListener('click', () => {
   if (action) void perform(action);
 });
 $('#settings-button').addEventListener('click', () => {
-  $('#player-form').elements.player.value = state?.player || '';
+  const fields = $('#player-form').elements;
+  fields.player.value = state?.player || '';
+  const { totals, completed } = summarize(state?.missions ?? []);
+  const byCategory = (a, b) => a.localeCompare(b, 'pt-BR');
+  const titles = unlockedTitles(totals).map(({ id, key, title }) => ({
+    id, category: trackName(key), name: title,
+  })).sort((a, b) => byCategory(a.category, b.category));
+  const missions = completed.map(({ id, name, attrs }) => ({
+    id, name, category: attrs.map(trackName).sort(byCategory).join(' / '),
+  })).sort((a, b) => byCategory(a.category, b.category) || byCategory(a.name, b.name));
+  for (const [field, choices, placeholder] of [
+    ['favoriteTitle', titles, 'Sem título favorito'],
+    ['favoriteMission', missions, 'Sem missão favorita'],
+  ]) {
+    fields[field].replaceChildren(new Option(placeholder, ''), ...choices.map(
+      ({ id, category, name }) => new Option(category + ' - ' + name, id)));
+    fields[field].value = choices.some(item => item.id === state?.[field]) ? state[field] : '';
+  }
   settings.showModal();
 });
 $('#player-form').addEventListener('submit', event => {
   event.preventDefault();
   const player = event.target.elements.player.value.trim();
+  const favoriteTitle = event.target.elements.favoriteTitle.value;
+  const favoriteMission = event.target.elements.favoriteMission.value;
   if (!player) return notify('Escreva o nome do jogador.');
   void perform(async () => {
-    await save(current => ({ ...current, player }));
+    await save(current => ({ ...current, player, favoriteTitle: favoriteTitle || undefined,
+      favoriteMission: current.missions.some(item => item.id === favoriteMission && item.completedAt) ? favoriteMission : undefined }));
     settings.close();
-    notify('Nome atualizado');
+    notify('Perfil atualizado');
   });
 });
-$('#export').addEventListener('click', () => {
+function exportBackup(includePhotos) {
   void perform(async () => {
-    const backup = new Blob([JSON.stringify(load(), null, 2)], { type: 'application/json' });
+    const data = load();
+    const photos = {};
+    for (const entry of Object.values(data.journal ?? {})) {
+      if (!entry.photoId) continue;
+      if (!includePhotos) delete entry.photoId;
+      else {
+        const blob = await readPhoto(entry.photoId);
+        if (blob) photos[entry.photoId] = await encodePhoto(blob);
+        else throw new Error('Uma foto está indisponível. Tente exportar sem fotos.');
+      }
+    }
+    if (Object.keys(photos).length) data.photos = photos;
+    const backup = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(backup);
     const link = document.createElement('a');
     link.href = url;
@@ -779,21 +1027,46 @@ $('#export').addEventListener('click', () => {
     settings.close();
     notify('Backup exportado');
   });
-});
+}
+$('#export').addEventListener('click', () => exportBackup(true));
+$('#export-without-photos').addEventListener('click', () => exportBackup(false));
 $('#import').addEventListener('click', () => $('#backup-file').click());
 $('#backup-file').addEventListener('change', async event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
   let backup;
-  try { backup = parseBackup(await file.text()); }
+  const importedPhotos = new Map();
+  try {
+    const data = JSON.parse(await file.text());
+    backup = parseBackup(JSON.stringify(data));
+    for (const entry of Object.values(backup.journal ?? {})) {
+      if (!entry.photoId) continue;
+      const blob = decodePhoto(Object.hasOwn(data.photos ?? {}, entry.photoId) ? data.photos[entry.photoId] : null);
+      entry.photoId = crypto.randomUUID();
+      importedPhotos.set(entry.photoId, blob);
+    }
+  }
   catch {
     $('#offline-status').textContent = 'Arquivo inválido ou incompatível. O progresso foi preservado.';
     return;
   }
   chooseConfirmation('Restaurar backup?', 'O arquivo contém ' + backup.missions.length +
     ' missão(ões). Ele substituirá o progresso deste aparelho.', async () => {
-    await update(() => backup, { replace: true });
+    const savedPhotos = [];
+    let oldPhotos = [];
+    try {
+      for (const [id, blob] of importedPhotos) {
+        await putPhoto(id, blob);
+        savedPhotos.push(id);
+      }
+      oldPhotos = Object.values(state?.journal ?? {}).map(entry => entry.photoId).filter(Boolean);
+      await update(() => backup, { replace: true });
+    } catch (error) {
+      await Promise.allSettled(savedPhotos.map(removePhoto));
+      throw error;
+    }
+    await Promise.allSettled(oldPhotos.map(removePhoto));
     seenStatusXp = {};
     saveStatusXp(seenStatusXp);
     refresh();
@@ -802,10 +1075,50 @@ $('#backup-file').addEventListener('change', async event => {
   });
 });
 
+const widgetDialog = $('#widget-entry');
+const widgetForm = $('#widget-entry-form');
+const widgetError = $('#widget-entry-error');
+$('#widget-attributes').innerHTML = Object.entries(attributes).map(([key, { icon, name, color }]) =>
+  `<label class="choice" style="--tone:${color}" title="${name}">
+    <input name="attrs" type="checkbox" value="${key}" aria-label="${name}"><span aria-hidden="true">${icon}</span>
+  </label>`).join('');
+
+function openWidgetEntry() {
+  if (location.hash !== '#registrar-feita' || widgetDialog.open || !state) return;
+  history.replaceState(null, '', '#status');
+  render();
+  widgetForm.reset();
+  widgetError.textContent = '';
+  widgetDialog.showModal();
+}
+
+widgetForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const data = new FormData(widgetForm);
+  const name = data.get('title').trim();
+  const attrs = data.getAll('attrs');
+  if (!name || !attrs.length) {
+    widgetError.textContent = !name ? 'Escreva o título.' : 'Escolha pelo menos uma categoria.';
+    return;
+  }
+  void perform(async () => {
+    const timestamp = new Date().toISOString();
+    const mission = {
+      id: crypto.randomUUID(), name, xp: Number(data.get('xp')), attrs, difficulty: 'easy',
+      description: '', due: '', createdAt: timestamp, completedAt: timestamp,
+    };
+    const result = await save(current => ({ ...current, missions: [...current.missions, mission] }), { completion: true });
+    widgetDialog.close();
+    notify('Missão concluída');
+    await reward(mission, result.previous, result.next);
+  });
+});
+
 document.querySelector('nav a[href="#status"]').addEventListener('click', () => {
   if (location.hash === '#status') render();
 });
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#registrar-feita') return openWidgetEntry();
   render();
   window.scrollTo(0, 0);
   screen.focus({ preventScroll: true });
@@ -830,6 +1143,7 @@ document.addEventListener('visibilitychange', () => {
 });
 watch(refresh);
 refresh();
+openWidgetEntry();
 
 const offline = $('#offline-status');
 if ('serviceWorker' in navigator) {

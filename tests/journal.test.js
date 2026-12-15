@@ -24,7 +24,7 @@ test('journal stores notes and up to two emotions and restores from backup', () 
   const html = journalView(saved, { month: '2026-12', category: '', subcategory: '' }, now);
   assert.equal((html.match(/data-action="journal-day"/g) || []).length, 31);
   assert.match(html, /Alegria e Tranquilidade, com anotação/);
-  assert.match(html, /--emotion-one:#f7d36a;--emotion-two:#74dcc5/);
+  assert.match(html, /--emotion-one:#F5CB62;--emotion-two:#A7C98A/);
 });
 
 test('journal markers are reusable, mark the calendar, filter notes and survive backup', () => {

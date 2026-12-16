@@ -1,8 +1,8 @@
-import { attributes, missionXpOptions, journalEmotions, journalBadgeIcons } from './config.js';
-import { complete, day, fromDay, shift, journalActivity, journalBadgesByDay, visibleJournalBadges, validJournalBadge, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, projectReady, pinnedProjectTasks, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
+import { attributes, missionXpOptions, journalEmotions, journalBadgeIcons, listIcons } from './config.js';
+import { complete, day, fromDay, shift, journalActivity, journalBadgesByDay, visibleJournalBadges, validJournalBadge, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, projectReady, pinnedProjectTasks, setListItemDone, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, progress, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
 import { readPhoto, putPhoto, removePhoto, compressPhoto, encodePhoto, decodePhoto } from './photos.js';
-import { status, missions, plannedJournalActivities, evolution, fixedList, escape, sleepView, journalView, journalInlineBadges, projectsView } from './view.js';
+import { status, missions, plannedJournalActivities, evolution, fixedList, escape, sleepView, journalView, journalInlineBadges, projectsView, profileHeading, listsView, listItemMarkup, notebookCover } from './view.js';
 
 const $ = selector => document.querySelector(selector);
 const screen = $('#screen');
@@ -14,7 +14,7 @@ let editorMode = 'mission';
 let taskParent = null;
 const form = $('#mission-form');
 const settings = $('#settings');
-const views = { status, missions, evolution, sleep: sleepView, journal: journalView, projects: projectsView };
+const views = { status, missions, evolution, sleep: sleepView, journal: journalView, projects: projectsView, lists: listsView };
 let state;
 let editing = null;
 let missionView = 'category';
@@ -58,6 +58,7 @@ let statusRender = 0;
 
 function currentView() {
   const hash = location.hash.slice(1);
+  if (hash === 'lists/cool') return 'lists';
   if (hash.startsWith('projects/')) return 'projects';
   return Object.hasOwn(views, hash) ? hash : 'status';
 }
@@ -67,7 +68,7 @@ function render() {
   const version = ++statusRender;
   const scroll = screen.querySelector('.journal-carousel')?.scrollLeft ?? 0;
   for (const img of screen.querySelectorAll('[data-photo-id][src]')) URL.revokeObjectURL(img.src);
-  for (const link of document.querySelectorAll('nav a')) {
+  for (const link of document.querySelectorAll('.nav-inner a')) {
     if (link.hash === '#' + view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
@@ -76,6 +77,7 @@ function render() {
       : view === 'sleep' ? sleepView(state, sleepFilter, sleepDate)
       : view === 'journal' ? journalView(state, journalFilter)
       : view === 'projects' ? projectsView(state, location.hash.split('/')[1], projectFilters.get(location.hash), collapsedGroups, projectSort)
+      : view === 'lists' ? listsView(state, location.hash === '#lists/cool')
       : view === 'status' ? status(state, showAttributeDescriptions, collapsedGroups) : views[view](state, period);
     if (evolutionHistory.open) {
       const list = screen.querySelector(`template[data-evolution-history="${evolutionHistory.dataset.kind}"]`);
@@ -85,12 +87,12 @@ function render() {
     if (view === 'journal') {
       const carousel = screen.querySelector('.journal-carousel');
       if (carousel) carousel.scrollLeft = scroll;
-      for (const img of screen.querySelectorAll('[data-photo-id]')) {
-        img.loading = 'lazy';
-        readPhoto(img.dataset.photoId).then(blob => {
-          if (blob && img.isConnected) img.src = URL.createObjectURL(blob);
-        }).catch(() => {});
-      }
+    }
+    for (const img of screen.querySelectorAll('[data-photo-id]')) {
+      img.loading = 'lazy';
+      readPhoto(img.dataset.photoId).then(blob => {
+        if (blob && img.isConnected) img.src = URL.createObjectURL(blob);
+      }).catch(() => {});
     }
     if (view === 'sleep') {
       for (const wheel of screen.querySelectorAll('[data-wheel]')) {
@@ -274,9 +276,12 @@ form.elements.projectGroupPicker.addEventListener('change', event => {
   $('#project-group-new').hidden = event.target.value !== 'new';
 });
 
-function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNote = '' } = {}) {
+let missionListSource;
+
+function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNote = '', listSource } = {}) {
   if (!state) return;
   editorMode = mode;
+  missionListSource = listSource;
   taskParent = parent?.id ?? mission?.projectId ?? null;
   editing = mission?.id ?? null;
   const undoButton = $('#undo-edited-mission');
@@ -331,7 +336,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   $('#editor-title').textContent = mission ? 'Editar ' + labels[mode]
     : (mode === 'project' ? 'Novo ' : 'Nova ') + labels[mode];
   $('#form-error').textContent = mission?.completedAt ? 'O XP desta conclusão já foi creditado.' : '';
-  form.elements.name.value = mission?.name || '';
+  form.elements.name.value = mission?.name || listSource?.name || '';
   form.elements.description.value = mission?.description || '';
   form.elements.due.value = mission?.completedAt ? '' : mission?.due || '';
   const lockAttributes = Boolean(mission?.completedAt);
@@ -369,6 +374,7 @@ form.addEventListener('submit', event => {
   const id = editing;
   const mode = editorMode;
   const parentId = taskParent;
+  const listSource = missionListSource;
   const xp = Number(form.elements.missionXp.value);
   const draft = { ...details, difficulty, attrs, xp };
   const pattern = recurrencePattern.value;
@@ -407,7 +413,8 @@ form.addEventListener('submit', event => {
       if (!id) {
         const parent = current.missions.find(item => item.id === parentId && item.project);
         if (parentId && (!parent || parent.completedAt)) throw new Error('O projeto não está disponível para novas tarefas.');
-        return { ...next, missions: [...current.missions, {
+        const withList = listSource ? setListItemDone(next, listSource.cardId, listSource.itemId, true) : next;
+        return { ...withList, missions: [...current.missions, {
           ...draft, ...(miniMissions?.length ? { miniMissions: miniMissions.map(item => ({ ...item, done: false })) } : {}),
           ...(mode === 'project' ? { project: true } : {}),
           ...(parent ? { projectId: parent.id } : {}),
@@ -599,12 +606,31 @@ journalEditor.addEventListener('close', () => {
 });
 
 
-function limitJournalEmotions() {
-  const boxes = [...journalChoices.querySelectorAll('input')];
-  const limit = boxes.filter(input => input.checked).length >= 2;
-  for (const input of boxes) input.disabled = limit && !input.checked;
+let journalEmotionOrder = [];
+
+function updateJournalEmotionChoices() {
+  for (const input of journalChoices.querySelectorAll('input')) {
+    const index = journalEmotionOrder.indexOf(input.value);
+    input.checked = index >= 0;
+    input.disabled = index < 0 && journalEmotionOrder.length === 2;
+    const label = input.closest('label');
+    const rank = label.querySelector('.journal-emotion-order');
+    rank.textContent = index >= 0 ? String(index + 1) : '';
+    rank.hidden = index < 0;
+    if (index >= 0) input.setAttribute('aria-describedby', rank.id);
+    else input.removeAttribute('aria-describedby');
+  }
 }
-journalChoices.addEventListener('change', limitJournalEmotions);
+journalChoices.addEventListener('change', event => {
+  const input = event.target;
+  if (input.name !== 'emotion') return;
+  if (input.checked) {
+    journalEmotionOrder.push(input.value);
+  } else {
+    journalEmotionOrder = journalEmotionOrder.filter(key => key !== input.value);
+  }
+  updateJournalEmotionChoices();
+});
 
 const journalSummary = $('#journal-summary');
 const journalEdit = $('#journal-edit-day');
@@ -626,7 +652,7 @@ function openJournalDay(date) {
     }).catch(() => notify('Não foi possível carregar a foto.'));
   }
   const summaryTags = $('#journal-summary-tags');
-  const badges = journalBadgesByDay(state.missions, visibleJournalBadges(state, journalFilter.badgeFilter), date.slice(0, 7)).get(date);
+  const badges = journalBadgesByDay(state.missions, visibleJournalBadges(state, journalFilter.badgeFilter), date.slice(0, 7), state.journal).get(date);
   summaryTags.innerHTML = [
     ...(entry?.emotions ?? []).map(key => {
       const { label, color } = journalEmotions[key];
@@ -643,24 +669,27 @@ function openJournalDay(date) {
   const local = fromDay(date);
   const weekday = historyWeekday.format(local);
   $('#journal-title').textContent = historyDate.format(local) + ' (' + weekday[0].toLocaleUpperCase('pt-BR') + weekday.slice(1) + ')';
-  const planned = date >= day();
-  $('#journal-activity-title').textContent = planned ? 'Atividades Planejadas' : 'Atividades Concluídas';
-  $('#journal-day-summary').textContent = number.format(summary.count) +
-    (summary.count === 1 ? ' atividade' : ' atividades') + ' · ' + number.format(summary.xp) + ' XP';
+  const today = day();
   const completed = state.missions.filter(item => item.completedAt &&
     (item.sleep?.date ?? day(new Date(item.completedAt))) === date)
     .sort((a, b) => a.completedAt.localeCompare(b.completedAt));
-  const activities = planned ? plannedJournalActivities(state).filter(item => item.due === date) : completed;
-  if (planned) $('#journal-day-summary').textContent = activities.length ? '' : 'Nenhuma atividade com prazo para este dia.';
-  $('#journal-day-summary').hidden = planned && activities.length > 0;
+  const planned = date >= today ? plannedJournalActivities(state, today).filter(item => item.due === date) : [];
+  $('#journal-activities').hidden = date > today;
   $('#journal-activities').open = false;
-  const activityList = $('#journal-activity-list');
-  activityList.hidden = !activities.length;
-  activityList.replaceChildren(...activities.map(item => {
-    const row = document.createElement('li');
-    row.textContent = item.name;
-    return row;
-  }));
+  $('#journal-day-summary').textContent = number.format(summary.count) +
+    (summary.count === 1 ? ' atividade' : ' atividades') + ' · ' + number.format(summary.xp) + ' XP';
+  $('#journal-planned').hidden = date < today;
+  $('#journal-planned').open = date > today;
+  $('#journal-planned-empty').hidden = planned.length > 0;
+  for (const [selector, activities] of [['#journal-activity-list', completed], ['#journal-planned-list', planned]]) {
+    const list = $(selector);
+    list.hidden = !activities.length;
+    list.replaceChildren(...activities.map(item => {
+      const row = document.createElement('li');
+      row.textContent = item.name;
+      return row;
+    }));
+  }
   if (!journalEditor.open) journalEditor.showModal();
   $('#journal-title').focus({ preventScroll: true });
 }
@@ -672,12 +701,13 @@ journalEdit.addEventListener('click', () => {
   $('#journal-marker-choices').innerHTML = journalMarkerNames(state).map(name =>
     `<label class="choice"><input type="checkbox" name="marker" value="${escape(name)}"${entry?.markers?.includes(name) ? ' checked' : ''}><span>${escape(name)}</span></label>`).join('');
   const selectedEmotions = entry?.emotions ?? [];
+  journalEmotionOrder = [...selectedEmotions];
   journalChoices.innerHTML = Object.entries(journalEmotions)
     .filter(([key, emotion]) => !emotion.retired || selectedEmotions.includes(key))
     .map(([key, emotion]) => `<label class="choice" style="--tone:${emotion.color}">
-      <input type="checkbox" name="emotion" value="${key}"${selectedEmotions.includes(key) ? ' checked' : ''}><span>${emotion.label}</span>
+      <input type="checkbox" name="emotion" value="${key}"${selectedEmotions.includes(key) ? ' checked' : ''}><span>${emotion.label}</span><small class="journal-emotion-order" id="emotion-order-${key}" hidden></small>
     </label>`).join('');
-  limitJournalEmotions();
+  updateJournalEmotionChoices();
   journalSummary.hidden = true;
   journalEdit.hidden = true;
   journalForm.hidden = false;
@@ -691,7 +721,7 @@ journalForm.addEventListener('submit', event => {
   const date = journalDate;
   const data = new FormData(journalForm);
   const markers = [...data.getAll('marker'), ...data.get('newMarkers').split(',').map(item => item.trim()).filter(Boolean)];
-  const entry = { text: data.get('note'), emotions: data.getAll('emotion'), markers };
+  const entry = { text: data.get('note'), emotions: [...journalEmotionOrder], markers };
   void perform(async () => {
     const file = photoInput.files[0];
     const remove = journalPhotoRemoved;
@@ -873,6 +903,38 @@ async function collapseGroup(button) {
   }
 }
 
+function syncIconPicker(select) {
+  const picker = select.closest('.icon-picker');
+  const current = picker.querySelector('.icon-picker-current');
+  current.textContent = select.value;
+  picker.querySelector('summary').setAttribute('aria-label', 'Ícone: ' + select.selectedOptions[0].dataset.label);
+  for (const button of picker.querySelectorAll('[data-icon]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.icon === select.value));
+  }
+  picker.open = false;
+}
+
+function mountIconPicker(select, icons) {
+  const picker = select.closest('.icon-picker');
+  const summary = picker.querySelector('summary');
+  const grid = picker.querySelector('.icon-picker-grid');
+  select.replaceChildren(...Object.entries(icons).map(([icon, label]) => {
+    const option = new Option(icon, icon);
+    option.dataset.label = label;
+    return option;
+  }));
+  grid.innerHTML = Object.entries(icons).map(([icon, label]) =>
+    `<button type="button" class="soft" data-icon="${escape(icon)}" aria-label="${escape(label)}">${icon}</button>`).join('');
+  grid.addEventListener('click', event => {
+    const button = event.target.closest('[data-icon]');
+    if (!button) return;
+    select.value = button.dataset.icon;
+    syncIconPicker(select);
+    summary.focus({ preventScroll: true });
+  });
+  syncIconPicker(select);
+}
+
 const journalBadgeDialog = $('#journal-badges');
 const journalBadgeForm = $('#journal-badge-form');
 const badgeFields = journalBadgeForm.elements;
@@ -880,11 +942,7 @@ const badgeList = $('#journal-badge-list');
 const addBadge = $('#journal-badge-add');
 const cancelBadgeEdit = $('#journal-badge-cancel');
 badgeFields.category.replaceChildren(...Object.entries(attributes).map(([key, attr]) => new Option(attr.name, key)));
-badgeFields.icon.replaceChildren(...Object.entries(journalBadgeIcons).map(([icon, label]) => {
-  const option = new Option(icon, icon);
-  option.setAttribute('aria-label', label);
-  return option;
-}));
+mountIconPicker(badgeFields.icon, journalBadgeIcons);
 
 function syncBadgeSubcategories(selected = '') {
   const options = subcategoryNames(state, badgeFields.category.value);
@@ -892,16 +950,33 @@ function syncBadgeSubcategories(selected = '') {
   badgeFields.subcategory.value = options.includes(selected) ? selected : '';
 }
 
+function syncBadgeLinkType(marker = '') {
+  const byMarker = badgeFields.linkType.value === 'marker';
+  for (const label of journalBadgeForm.querySelectorAll('[data-badge-category], [data-badge-marker]')) {
+    const active = label.hasAttribute('data-badge-marker') === byMarker;
+    label.hidden = !active;
+    label.querySelector('select').disabled = !active;
+  }
+  const names = journalMarkerNames(state);
+  badgeFields.journalMarker.replaceChildren(
+    new Option(names.length ? 'Selecione um marcador' : 'Nenhum marcador cadastrado', ''),
+    ...names.map(name => new Option(name, name)));
+  badgeFields.journalMarker.value = names.includes(marker) ? marker : '';
+}
+
 function setJournalBadgeForm(badge) {
   journalBadgeForm.reset();
   badgeFields.id.value = badge?.id ?? '';
+  badgeFields.linkType.value = badge?.marker ? 'marker' : 'category';
   if (badge) {
-    badgeFields.badgeName.value = badge.name || badge.subcategory || trackName(badge.category);
-    badgeFields.category.value = badge.category;
+    badgeFields.badgeName.value = badge.name || badge.marker || badge.subcategory || trackName(badge.category);
+    if (badge.category) badgeFields.category.value = badge.category;
     badgeFields.icon.value = badge.icon;
     badgeFields.color.value = badge.color;
   }
   syncBadgeSubcategories(badge?.subcategory);
+  syncBadgeLinkType(badge?.marker);
+  syncIconPicker(badgeFields.icon);
 }
 
 function openJournalBadgeForm(badge) {
@@ -919,13 +994,14 @@ function closeJournalBadgeForm() {
 function renderJournalBadges() {
   badgeList.innerHTML = (state.journalBadges ?? []).map(badge => `<li class="row">
     <span class="badge-config-label"><span class="journal-badge" style="--badge-color:${badge.color}" aria-hidden="true">${badge.icon}</span>
-    <span><strong>${escape(badge.name || badge.subcategory || trackName(badge.category))}</strong><br>
-      <small class="muted">${escape(trackName(badge.category))}${badge.subcategory ? ' · ' + escape(badge.subcategory) : ''}</small></span></span>
-    <div class="actions"><button class="soft" type="button" data-edit-badge="${escape(badge.id)}">Editar</button>
-      <button class="soft danger" type="button" data-remove-badge="${escape(badge.id)}">Remover</button></div>
+    <span><strong>${escape(badge.name || badge.marker || badge.subcategory || trackName(badge.category))}</strong><br>
+      <small class="muted">${badge.marker ? 'Marcador · ' + escape(badge.marker) : escape(trackName(badge.category)) + (badge.subcategory ? ' · ' + escape(badge.subcategory) : '')}</small></span></span>
+    <div class="actions"><button class="soft mission-pencil" type="button" data-edit-badge="${escape(badge.id)}" aria-label="Editar broche" title="Editar broche">✎</button>
+      <button class="soft danger sleep-trash" type="button" data-remove-badge="${escape(badge.id)}" aria-label="Remover broche" title="Remover broche"><span aria-hidden="true"></span></button></div>
   </li>`).join('');
 }
 
+badgeFields.linkType.addEventListener('change', () => syncBadgeLinkType(badgeFields.journalMarker.value));
 badgeFields.category.addEventListener('change', () => syncBadgeSubcategories());
 addBadge.addEventListener('click', () => openJournalBadgeForm());
 cancelBadgeEdit.addEventListener('click', () => {
@@ -935,12 +1011,15 @@ cancelBadgeEdit.addEventListener('click', () => {
 journalBadgeForm.addEventListener('submit', event => {
   event.preventDefault();
   const id = badgeFields.id.value;
-  const badge = { id: id || crypto.randomUUID(), name: badgeFields.badgeName.value.trim(), category: badgeFields.category.value,
-    subcategory: badgeFields.subcategory.value, color: badgeFields.color.value, icon: badgeFields.icon.value };
+  const link = badgeFields.linkType.value === 'marker' ? { marker: badgeFields.journalMarker.value }
+    : { category: badgeFields.category.value, subcategory: badgeFields.subcategory.value };
+  const badge = { id: id || crypto.randomUUID(), name: badgeFields.badgeName.value.trim(),
+    color: badgeFields.color.value, icon: badgeFields.icon.value, ...link };
   if (!badge.name || !validJournalBadge(badge)) return notify('Informe um nome para o broche.');
   void perform(async () => {
     await save(current => {
       const badges = current.journalBadges ?? [];
+      if (badge.marker && !journalMarkerNames(current).includes(badge.marker)) throw new Error('Esse marcador não está mais disponível.');
       if (badge.subcategory && !subcategoryNames(current, badge.category).includes(badge.subcategory)) {
         throw new Error('Essa subcategoria não está mais disponível.');
       }
@@ -967,6 +1046,250 @@ badgeList.addEventListener('click', event => {
   });
 });
 
+const listEditor = $('#list-editor');
+const listEditorForm = $('#list-editor-form');
+const listEditorItems = $('#list-editor-items');
+const listFields = listEditorForm.elements;
+let editingListCard;
+mountIconPicker(listFields.icon, listIcons);
+
+function openListEditor(card) {
+  editingListCard = card;
+  listEditorForm.reset();
+  $('#list-editor-title').textContent = card ? 'Editar cartão' : 'Novo cartão';
+  $('#delete-list-card').hidden = !card;
+  listFields.cardName.value = card?.name ?? '';
+  if (card) {
+    listFields.icon.value = card.icon;
+    listFields.color.value = card.color;
+  }
+  listEditorItems.innerHTML = (card?.items ?? []).map(item => `<div class="row list-editor-item" data-list-item="${escape(item.id)}">
+    <input aria-label="Nome do item" maxlength="100" required value="${escape(item.name)}">
+    <button class="soft danger sleep-trash" type="button" data-delete-list-item aria-label="Excluir item" title="Excluir item"><span aria-hidden="true"></span></button>
+  </div>`).join('');
+  syncIconPicker(listFields.icon);
+  listEditor.showModal();
+}
+
+listEditorItems.addEventListener('click', event => {
+  event.target.closest('[data-delete-list-item]')?.closest('[data-list-item]').remove();
+});
+listEditorForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = listFields.cardName.value.trim();
+  if (!name) return notify('Escreva o nome do cartão.');
+  const original = editingListCard;
+  const draft = { id: original?.id ?? crypto.randomUUID(), name, icon: listFields.icon.value, color: listFields.color.value, items: [] };
+  const names = new Map([...listEditorItems.children].map(row => [row.dataset.listItem, row.querySelector('input').value.trim()]));
+  if ([...names.values()].some(value => !value)) return notify('Escreva o nome do item ou use a lixeira para excluí-lo.');
+  const initialIds = new Set(original?.items.map(item => item.id));
+  void perform(async () => {
+    await save(current => {
+      const cards = current.listCards ?? [];
+      if (!original) return { ...current, listCards: [...cards, draft] };
+      if (!cards.some(card => card.id === draft.id)) throw new Error('O cartão foi excluído.');
+      return { ...current, listCards: cards.map(card => card.id !== draft.id ? card : {
+        ...draft, items: card.items.flatMap(item => names.has(item.id)
+          ? [{ ...item, name: names.get(item.id) }] : initialIds.has(item.id) ? [] : [item]),
+      }) };
+    });
+    listEditor.close();
+  });
+});
+$('#delete-list-card').addEventListener('click', () => {
+  const id = editingListCard?.id;
+  if (!id) return;
+  chooseConfirmation('Excluir cartão?', 'Todos os itens deste cartão serão removidos.', async () => {
+    await save(current => ({ ...current, listCards: (current.listCards ?? []).filter(card => card.id !== id) }));
+    listEditor.close();
+  });
+});
+
+async function saveQuickListItem(quickForm) {
+  if (quickForm.hidden || quickForm.dataset.saving) return;
+  const field = quickForm.elements.itemName;
+  const name = field.value.trim();
+  const cardElement = quickForm.closest('[data-list-card]');
+  const add = cardElement.querySelector('.list-add');
+  if (!name) {
+    quickForm.hidden = true;
+    add.hidden = false;
+    return;
+  }
+  const item = { id: crypto.randomUUID(), name, done: false };
+  quickForm.dataset.saving = 'true';
+  try {
+    const result = await update(current => {
+      const cards = current.listCards ?? [];
+      if (!cards.some(card => card.id === cardElement.dataset.listCard)) throw new Error('O cartão foi excluído.');
+      return { ...current, listCards: cards.map(card => card.id === cardElement.dataset.listCard
+        ? { ...card, items: [...card.items, item] } : card) };
+    });
+    state = result.next;
+    if (cardElement.isConnected) cardElement.querySelector('.list-card-items').insertAdjacentHTML('beforeend', listItemMarkup(item));
+    else if (currentView() === 'lists') render();
+    quickForm.reset();
+    quickForm.querySelector('button').hidden = true;
+    quickForm.hidden = true;
+    add.hidden = false;
+  } catch (error) {
+    notify(error.message || 'Não foi possível adicionar o item.');
+  } finally {
+    delete quickForm.dataset.saving;
+  }
+}
+
+screen.addEventListener('input', event => {
+  const quickForm = event.target.closest('.list-quick-add');
+  if (quickForm) quickForm.querySelector('button').hidden = !event.target.value.trim();
+});
+screen.addEventListener('focusout', event => {
+  const quickForm = event.target.closest('.list-quick-add');
+  if (quickForm && !quickForm.contains(event.relatedTarget)) void saveQuickListItem(quickForm);
+});
+screen.addEventListener('submit', event => {
+  if (!event.target.matches('.list-quick-add')) return;
+  event.preventDefault();
+  void saveQuickListItem(event.target);
+});
+
+const notebookEditor = $('#notebook-editor');
+const notebookMetadata = $('#notebook-metadata');
+const notebookPage = $('#notebook-page');
+const notebookWriting = $('#notebook-writing');
+let editingNotebookId;
+let openNotebookId;
+let originalNotebookNotes;
+mountIconPicker(notebookMetadata.elements.icon, listIcons);
+
+function findNotebook(id, current = state) {
+  return current.notebooks?.find(book => book.id === id);
+}
+
+function openNotebookEditor(book) {
+  editingNotebookId = book?.id;
+  notebookMetadata.reset();
+  $('#notebook-editor-title').textContent = book ? 'Editar cartão' : 'Novo cartão';
+  $('#notebook-delete').hidden = !book;
+  if (book) for (const key of ['icon', 'color', 'description']) notebookMetadata.elements[key].value = book[key];
+  notebookMetadata.elements.title.value = book?.name ?? '';
+  syncIconPicker(notebookMetadata.elements.icon);
+  notebookEditor.showModal();
+}
+
+notebookMetadata.addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = notebookMetadata.elements;
+  const name = fields.title.value.trim();
+  if (!name) return notify('Escreva o título do cartão.');
+  const isNew = !editingNotebookId;
+  const id = editingNotebookId ?? crypto.randomUUID();
+  const details = { id, name, icon: fields.icon.value, color: fields.color.value, description: fields.description.value.trim() };
+  const chooseCover = event.submitter?.value === 'cover';
+  void perform(async () => {
+    await save(current => {
+      const books = current.notebooks ?? [];
+      if (isNew) return { ...current, notebooks: [...books, { ...details, notes: '' }] };
+      if (!findNotebook(id, current)) throw new Error('O cartão foi excluído.');
+      return { ...current, notebooks: books.map(book => book.id === id ? { ...book, ...details } : book) };
+    });
+    notebookEditor.close();
+    if (chooseCover) void openPhotoEditor(id);
+  });
+});
+
+$('#notebook-delete').addEventListener('click', () => {
+  const id = editingNotebookId;
+  chooseConfirmation('Excluir cartão?', 'As anotações e a capa deste cartão serão excluídas.', async () => {
+    const { previous } = await save(current => ({ ...current, notebooks: (current.notebooks ?? []).filter(book => book.id !== id) }));
+    const cover = findNotebook(id, previous)?.cover;
+    if (cover) await removePhoto(cover.photoId).catch(() => {});
+    notebookEditor.close();
+  });
+});
+
+const notebookSaveStatus = $('#notebook-save-status');
+let notebookDraftTimer;
+let notebookPeriodicTimer;
+let notebookSaveInFlight;
+let notebookClosing = false;
+
+function openNotebookPage(book) {
+  openNotebookId = book.id;
+  originalNotebookNotes = book.notes;
+  $('#notebook-page-title').textContent = book.name;
+  notebookWriting.elements.notes.value = book.notes;
+  notebookSaveStatus.textContent = '';
+  notebookPage.showModal();
+  notebookPeriodicTimer = setInterval(() => void persistNotebookNotes(), 30000);
+}
+
+function persistNotebookNotes() {
+  clearTimeout(notebookDraftTimer);
+  if (notebookSaveInFlight) return notebookSaveInFlight;
+  const notes = notebookWriting.elements.notes.value;
+  if (notes === originalNotebookNotes) return Promise.resolve(true);
+  const id = openNotebookId;
+  notebookSaveStatus.textContent = 'Salvando…';
+  notebookSaveInFlight = (async () => {
+    try {
+      const { next } = await update(current => {
+        const book = findNotebook(id, current);
+        if (!book) throw new Error('O cartão foi excluído.');
+        if (book.notes !== originalNotebookNotes && book.notes !== notes) throw new Error('As notas mudaram em outra aba.');
+        return { ...current, notebooks: current.notebooks.map(item => item.id === id ? { ...item, notes } : item) };
+      });
+      state = next;
+      originalNotebookNotes = notes;
+      notebookSaveStatus.textContent = notebookWriting.elements.notes.value === notes ? 'Salvo neste aparelho' : 'Alterações pendentes';
+      return true;
+    } catch (error) {
+      notebookSaveStatus.textContent = error.message + ' Seu texto continua aberto.';
+      return false;
+    }
+  })().finally(() => {
+    notebookSaveInFlight = undefined;
+    if (notebookSaveStatus.textContent === 'Alterações pendentes') scheduleNotebookSave();
+  });
+  return notebookSaveInFlight;
+}
+
+function scheduleNotebookSave() {
+  clearTimeout(notebookDraftTimer);
+  notebookDraftTimer = setTimeout(() => void persistNotebookNotes(), 750);
+}
+
+async function saveNotebookPage(event) {
+  event.preventDefault();
+  if (notebookClosing) return;
+  notebookClosing = true;
+  const notes = notebookWriting.elements.notes;
+  notes.readOnly = true;
+  try {
+    if (!await persistNotebookNotes()) return;
+    if (notes.value !== originalNotebookNotes && !await persistNotebookNotes()) return;
+    notebookPage.close();
+    render();
+  } finally {
+    notes.readOnly = false;
+    notebookClosing = false;
+  }
+}
+
+notebookWriting.elements.notes.addEventListener('input', () => {
+  notebookSaveStatus.textContent = 'Alterações pendentes';
+  scheduleNotebookSave();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && notebookPage.open) void persistNotebookNotes();
+});
+notebookPage.addEventListener('close', () => {
+  clearTimeout(notebookDraftTimer);
+  clearInterval(notebookPeriodicTimer);
+});
+notebookWriting.addEventListener('submit', saveNotebookPage);
+notebookPage.addEventListener('cancel', saveNotebookPage);
+
 function handleScreenClick(event) {
   const wheelOption = event.target.closest('[data-wheel-value]');
   if (wheelOption) {
@@ -979,6 +1302,32 @@ function handleScreenClick(event) {
   const button = event.target.closest('[data-action]');
   if (!button || !state) return;
   const { action, id } = button.dataset;
+  if (action === 'notebook-edit' || action === 'notebook-open' || action === 'notebook-cover') {
+    const book = findNotebook(id);
+    if (action === 'notebook-edit') openNotebookEditor(book);
+    if (action === 'notebook-open' && book) openNotebookPage(book);
+    if (action === 'notebook-cover' && book) void openPhotoEditor(id);
+    return;
+  }
+  if (action === 'list-edit') {
+    openListEditor(state.listCards?.find(card => card.id === id));
+    return;
+  }
+  if (action === 'list-add') {
+    const quickForm = button.nextElementSibling;
+    button.hidden = true;
+    quickForm.hidden = false;
+    quickForm.elements.itemName.focus();
+    return;
+  }
+  if (action === 'list-strike' || action === 'list-mission') {
+    const cardId = button.closest('[data-list-card]').dataset.listCard;
+    const itemId = button.closest('[data-list-item]').dataset.listItem;
+    const item = state.listCards?.find(card => card.id === cardId)?.items.find(item => item.id === itemId);
+    if (action === 'list-strike' && item) void perform(() => save(current => setListItemDone(current, cardId, itemId, !item.done)));
+    else if (item) openEditor(null, { listSource: { cardId, itemId, name: item.name } });
+    return;
+  }
   if (action === 'collapse-group') {
     void collapseGroup(button);
     return;
@@ -1361,11 +1710,139 @@ $('#player-form').addEventListener('submit', event => {
     notify('Perfil atualizado');
   });
 });
+const photoEditor = $('#profile-photo-editor');
+const profilePhotoForm = $('#profile-photo-form');
+const photoControls = profilePhotoForm.elements;
+const profilePhotoMessage = $('#profile-photo-message');
+let profilePhotoDraft;
+let profilePhotoBlob;
+let profilePhotoUrl;
+let profilePhotoRequest = 0;
+let photoNotebookId;
+
+function currentPhoto(id, current = state) {
+  return id ? findNotebook(id, current)?.cover : current.profilePhoto;
+}
+
+function changePhoto(current, id, photo) {
+  if (!id) return { ...current, profilePhoto: photo };
+  if (!findNotebook(id, current)) throw new Error('O cartão foi excluído.');
+  return { ...current, notebooks: current.notebooks.map(book => book.id === id ? { ...book, cover: photo } : book) };
+}
+
+function setProfilePhotoBlob(blob) {
+  if (profilePhotoUrl) URL.revokeObjectURL(profilePhotoUrl);
+  profilePhotoBlob = blob;
+  profilePhotoUrl = blob ? URL.createObjectURL(blob) : '';
+}
+
+function drawProfilePhotoPreview() {
+  const preview = $('#profile-photo-preview');
+  const level = progress(summarize(state.missions).totals.general, 'general').level;
+  const photo = profilePhotoUrl ? profilePhotoDraft : null;
+  const book = findNotebook(photoNotebookId);
+  preview.classList.toggle('cover-photo-preview', Boolean(book));
+  preview.innerHTML = book ? notebookCover(book, photo, true) : profileHeading(state.player, level, photo, true);
+  const img = preview.querySelector('img');
+  if (img) img.src = profilePhotoUrl;
+  profilePhotoForm.hidden = !profilePhotoUrl;
+  $('#profile-photo-remove').hidden = !currentPhoto(photoNotebookId);
+}
+
+async function openPhotoEditor(notebookId) {
+  photoNotebookId = notebookId;
+  $('#profile-photo-title').textContent = notebookId ? 'Foto da capa' : 'Foto do perfil';
+  const request = ++profilePhotoRequest;
+  profilePhotoDraft = { zoom: 1, rotation: 0, x: 50, y: 50, ...currentPhoto(notebookId) };
+  for (const key of ['zoom', 'x', 'y']) photoControls[key].value = profilePhotoDraft[key];
+  profilePhotoMessage.textContent = '';
+  setProfilePhotoBlob(null);
+  drawProfilePhotoPreview();
+  photoEditor.showModal();
+  if (!profilePhotoDraft.photoId) return;
+  try {
+    const blob = await readPhoto(profilePhotoDraft.photoId);
+    if (request !== profilePhotoRequest) return;
+    setProfilePhotoBlob(blob);
+    drawProfilePhotoPreview();
+  } catch {
+    if (request === profilePhotoRequest) profilePhotoMessage.textContent = 'Não foi possível carregar a foto atual.';
+  }
+}
+$('#open-profile-photo').addEventListener('click', () => void openPhotoEditor());
+photoEditor.addEventListener('close', () => {
+  ++profilePhotoRequest;
+  setProfilePhotoBlob(null);
+});
+$('#profile-photo-file').addEventListener('change', async event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file) return;
+  const request = ++profilePhotoRequest;
+  profilePhotoMessage.textContent = 'Preparando foto…';
+  try {
+    const blob = await compressPhoto(file);
+    if (request !== profilePhotoRequest) return;
+    profilePhotoDraft = { zoom: 1, rotation: 0, x: 50, y: 50 };
+    for (const key of ['zoom', 'x', 'y']) photoControls[key].value = profilePhotoDraft[key];
+    setProfilePhotoBlob(blob);
+    drawProfilePhotoPreview();
+    profilePhotoMessage.textContent = '';
+  } catch (error) {
+    if (request === profilePhotoRequest) profilePhotoMessage.textContent = error.message;
+  }
+});
+profilePhotoForm.addEventListener('input', event => {
+  const { name, value } = event.target;
+  profilePhotoDraft[name] = Number(value);
+  drawProfilePhotoPreview();
+});
+$('#profile-photo-rotate').addEventListener('click', () => {
+  profilePhotoDraft.rotation = (profilePhotoDraft.rotation + 90) % 360;
+  drawProfilePhotoPreview();
+});
+profilePhotoForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!profilePhotoBlob) return;
+  const blob = profilePhotoBlob;
+  const id = photoNotebookId;
+  const profilePhoto = { ...profilePhotoDraft, photoId: crypto.randomUUID() };
+  void perform(async () => {
+    await putPhoto(profilePhoto.photoId, blob);
+    let result;
+    try {
+      result = await save(current => changePhoto(current, id, profilePhoto));
+    } catch (error) {
+      await removePhoto(profilePhoto.photoId).catch(() => {});
+      throw error;
+    }
+    const previous = currentPhoto(id, result.previous);
+    if (previous) await removePhoto(previous.photoId).catch(() => {});
+    if (photoEditor.open) photoEditor.close();
+    notify(id ? 'Capa salva' : 'Foto do perfil salva');
+  });
+});
+$('#profile-photo-remove').addEventListener('click', () => {
+  const id = photoNotebookId;
+  void perform(async () => {
+    const result = await save(current => changePhoto(current, id, undefined));
+    const previous = currentPhoto(id, result.previous);
+    if (previous) await removePhoto(previous.photoId).catch(() => {});
+    photoEditor.close();
+    notify(id ? 'Capa removida' : 'Foto do perfil removida');
+  });
+});
+
 function exportBackup(includePhotos) {
   void perform(async () => {
     const data = load();
     const photos = {};
-    for (const entry of Object.values(data.journal ?? {})) {
+    if (!includePhotos) {
+      delete data.profilePhoto;
+      for (const book of data.notebooks ?? []) delete book.cover;
+    }
+    const photoEntries = [...Object.values(data.journal ?? {}), data.profilePhoto, ...(data.notebooks ?? []).map(book => book.cover)].filter(Boolean);
+    for (const entry of photoEntries) {
       if (!entry.photoId) continue;
       if (!includePhotos) delete entry.photoId;
       else {
@@ -1398,7 +1875,7 @@ $('#backup-file').addEventListener('change', async event => {
   try {
     const data = JSON.parse(await file.text());
     backup = parseBackup(JSON.stringify(data));
-    for (const entry of Object.values(backup.journal ?? {})) {
+    for (const entry of [...Object.values(backup.journal ?? {}), backup.profilePhoto, ...(backup.notebooks ?? []).map(book => book.cover)].filter(Boolean)) {
       if (!entry.photoId) continue;
       const blob = decodePhoto(Object.hasOwn(data.photos ?? {}, entry.photoId) ? data.photos[entry.photoId] : null);
       entry.photoId = crypto.randomUUID();
@@ -1418,7 +1895,7 @@ $('#backup-file').addEventListener('change', async event => {
         await putPhoto(id, blob);
         savedPhotos.push(id);
       }
-      oldPhotos = Object.values(state?.journal ?? {}).map(entry => entry.photoId).filter(Boolean);
+      oldPhotos = [...Object.values(state?.journal ?? {}), state?.profilePhoto, ...(state?.notebooks ?? []).map(book => book.cover)].map(entry => entry?.photoId).filter(Boolean);
       await update(() => backup, { replace: true });
     } catch (error) {
       await Promise.allSettled(savedPhotos.map(removePhoto));

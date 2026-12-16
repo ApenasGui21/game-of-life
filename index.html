@@ -24,19 +24,78 @@
     <a href="#projects"><span aria-hidden="true">▣</span>Projetos</a>
     <a href="#sleep"><span aria-hidden="true">☾</span>Sono</a>
     <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
+    <a href="#lists"><span aria-hidden="true">☰</span>Lista</a>
   </div></nav>
+  <dialog id="notebook-editor" aria-labelledby="notebook-editor-title">
+    <div class="row dialog-heading"><h2 id="notebook-editor-title">Novo cartão</h2><button type="button" class="soft" data-close="notebook-editor" autofocus>Fechar</button></div>
+    <form id="notebook-metadata">
+      <label>Título<input name="title" maxlength="60" required></label>
+      <label>Descrição<textarea name="description" maxlength="240" rows="2"></textarea></label>
+      <div class="form-grid">
+        <div class="icon-picker-field"><span>Ícone</span>
+        <details class="icon-picker">
+          <summary><span class="icon-picker-current" aria-hidden="true"></span></summary>
+          <select name="icon" hidden></select>
+          <div class="icon-picker-grid" role="group" aria-label="Opções de ícone"></div>
+        </details></div>
+        <label>Cor<input name="color" type="color" value="#a4aeff"></label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary">Salvar cartão</button>
+        <button type="submit" class="soft" value="cover">Salvar e escolher capa</button>
+        <button type="button" class="soft danger" id="notebook-delete" hidden>Excluir cartão</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="notebook-page" aria-labelledby="notebook-page-title">
+    <form id="notebook-writing">
+      <header class="row notebook-page-header">
+        <div><h2 id="notebook-page-title" tabindex="-1" autofocus></h2>
+        <small id="notebook-save-status" role="status"></small></div>
+        <button type="submit">Salvar e fechar</button>
+      </header>
+      <textarea name="notes" aria-label="Anotações" maxlength="30000" spellcheck="true"></textarea>
+    </form>
+  </dialog>
+  <dialog id="list-editor" aria-labelledby="list-editor-title">
+    <div class="row dialog-heading"><h2 id="list-editor-title">Novo cartão</h2><button type="button" class="soft" data-close="list-editor" autofocus>Fechar</button></div>
+    <form id="list-editor-form">
+      <label>Nome do cartão<input name="cardName" maxlength="60" required></label>
+      <div class="form-grid">
+        <div class="icon-picker-field"><span>Ícone</span>
+        <details class="icon-picker">
+          <summary><span class="icon-picker-current" aria-hidden="true"></span></summary>
+          <select name="icon" hidden></select>
+          <div class="icon-picker-grid" role="group" aria-label="Opções de ícone"></div>
+        </details></div>
+        <label>Cor<input name="color" type="color" value="#a4aeff"></label>
+      </div>
+      <div id="list-editor-items" class="stack"></div>
+      <div class="actions">
+        <button class="primary" type="submit">Salvar cartão</button>
+        <button class="soft danger" id="delete-list-card" type="button" hidden>Excluir cartão</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="journal-badges" aria-labelledby="journal-badges-title">
     <div class="row dialog-heading"><h2 id="journal-badges-title">Vincular broches</h2><button class="soft" type="button" data-close="journal-badges" autofocus>Fechar</button></div>
-    <p class="muted">O broche aparece nos dias em que você conclui uma missão vinculada.</p>
+    <p class="muted">O broche aparece nos dias em que você conclui uma missão vinculada ou usa o marcador escolhido.</p>
     <ul class="list" id="journal-badge-list"></ul>
     <button class="soft" id="journal-badge-add" type="button">Adicionar broche</button>
     <form id="journal-badge-form" hidden>
       <input name="id" type="hidden">
       <label>Nome do broche<input name="badgeName" maxlength="40" required></label>
+      <label>Vincular a<select name="linkType"><option value="category">Categoria</option><option value="marker">Marcador</option></select></label>
       <div class="form-grid">
-        <label>Categoria<select name="category" required></select></label>
-        <label>Subcategoria<select name="subcategory"></select></label>
-        <label>Ícone<select name="icon" required></select></label>
+        <label data-badge-category>Categoria<select name="category" required></select></label>
+        <label data-badge-category>Subcategoria<select name="subcategory"></select></label>
+        <label data-badge-marker hidden>Marcador<select name="journalMarker" disabled required></select></label>
+        <div class="icon-picker-field"><span>Ícone</span>
+        <details class="icon-picker">
+          <summary><span class="icon-picker-current" aria-hidden="true"></span></summary>
+          <select name="icon" hidden></select>
+          <div class="icon-picker-grid" role="group" aria-label="Opções de ícone"></div>
+        </details></div>
         <label>Cor<input name="color" type="color" value="#9eafff"></label>
       </div>
       <div class="actions">
@@ -61,6 +120,11 @@
         <summary id="journal-activity-title">Atividades concluídas</summary>
         <p id="journal-day-summary" class="muted"></p>
         <ul id="journal-activity-list" class="list"></ul>
+      </details>
+      <details id="journal-planned" class="journal-activities">
+        <summary>Atividades Planejadas</summary>
+        <p id="journal-planned-empty" class="muted">Nenhuma atividade com prazo para este dia.</p>
+        <ul id="journal-planned-list" class="list"></ul>
       </details>
     </section>
     <form id="journal-form" hidden>
@@ -146,6 +210,7 @@
       <label>Missão concluída favorita<select name="favoriteMission"></select></label>
       <button class="primary wide">Salvar perfil</button>
     </form>
+    <button class="soft wide" type="button" id="open-profile-photo">Foto do perfil</button>
     <button class="soft wide" type="button" id="manage-subcategories">Gerenciar subcategorias</button>
     <form class="backup" id="mission-xp-form">
       <label>Valores de XP das missões<input name="values" required placeholder="5, 10, 25, 500"></label>
@@ -160,6 +225,23 @@
     </section>
     <p class="muted" id="offline-status" role="status"></p>
     <button id="install" class="soft" hidden>Instalar aplicativo</button>
+  </dialog>
+  <dialog id="profile-photo-editor" aria-labelledby="profile-photo-title">
+    <div class="row dialog-heading"><h2 id="profile-photo-title">Foto do perfil</h2><button type="button" class="soft" data-close="profile-photo-editor" autofocus>Fechar</button></div>
+    <div id="profile-photo-preview" class="card hero"></div>
+    <input id="profile-photo-file" class="profile-photo-file" type="file" accept="image/*">
+    <label class="soft journal-photo-picker" for="profile-photo-file">Escolher foto</label>
+    <form id="profile-photo-form" hidden>
+      <label>Zoom<input name="zoom" type="range" min="1" max="3" step=".05" value="1"></label>
+      <label>Posição horizontal<input name="x" type="range" min="0" max="100" value="50"></label>
+      <label>Posição vertical<input name="y" type="range" min="0" max="100" value="50"></label>
+      <div class="actions">
+        <button type="button" class="soft" id="profile-photo-rotate">↻ Girar 90°</button>
+        <button class="primary" type="submit">Salvar foto</button>
+        <button class="soft danger" type="button" id="profile-photo-remove">Remover foto</button>
+      </div>
+    </form>
+    <p class="muted" id="profile-photo-message" role="status"></p>
   </dialog>
   <dialog id="subcategory-manager" aria-labelledby="subcategory-manager-title">
     <div class="row dialog-heading"><h2 id="subcategory-manager-title">Gerenciar subcategorias</h2><button type="button" class="soft" data-close="subcategory-manager">Fechar</button></div>

@@ -1,4 +1,4 @@
-import { attributes, difficulties, balance, randomMissions, journalEmotions, journalBadgeIcons } from './config.js';
+import { attributes, difficulties, balance, randomMissions, journalEmotions, journalBadgeIcons, listIcons } from './config.js';
 import { titles } from './titles.js';
 
 export const tracks = ['general', ...Object.keys(attributes)];
@@ -420,8 +420,9 @@ export function journalActivity(missions, category, subcategory) {
 export function validJournalBadge(badge) {
   return badge && typeof badge.id === 'string' && Boolean(badge.id) &&
     (badge.name === undefined || (typeof badge.name === 'string' && Boolean(badge.name.trim()) && badge.name.length <= 40)) &&
-    Object.hasOwn(attributes, badge.category) &&
-    typeof badge.subcategory === 'string' && badge.subcategory.length <= 60 &&
+    (badge.marker === undefined
+      ? Object.hasOwn(attributes, badge.category) && typeof badge.subcategory === 'string' && badge.subcategory.length <= 60
+      : markerName(badge.marker) && badge.category === undefined && badge.subcategory === undefined) &&
     /^#[0-9a-f]{6}$/i.test(badge.color) && Object.hasOwn(journalBadgeIcons, badge.icon);
 }
 
@@ -432,19 +433,57 @@ export function visibleJournalBadges(state, filter = '') {
   return selected ? [selected] : badges;
 }
 
-export function journalBadgesByDay(missions, badges, month) {
+export function journalBadgesByDay(missions, badges, month, journal = {}) {
   const dates = new Map();
   for (const mission of missions) {
     if (!mission.completedAt) continue;
     const date = mission.sleep?.date ?? day(new Date(mission.completedAt));
     if (month && !date.startsWith(month + '-')) continue;
-    const matched = badges.filter(badge => mission.attrs.includes(badge.category) &&
+    const matched = badges.filter(badge => !badge.marker && mission.attrs.includes(badge.category) &&
       (!badge.subcategory || mission.subcategories?.[badge.category] === badge.subcategory));
     if (!matched.length) continue;
     if (!dates.has(date)) dates.set(date, new Set());
     for (const badge of matched) dates.get(date).add(badge);
   }
+  const markerBadges = badges.filter(badge => badge.marker);
+  if (markerBadges.length) {
+    for (const [date, entry] of Object.entries(journal)) {
+      if (month && !date.startsWith(month + '-')) continue;
+      const matched = markerBadges.filter(badge => entry.markers?.includes(badge.marker));
+      if (!matched.length) continue;
+      if (!dates.has(date)) dates.set(date, new Set());
+      for (const badge of matched) dates.get(date).add(badge);
+    }
+  }
   return dates;
+}
+
+export function setListItemDone(state, cardId, itemId, done) {
+  return { ...state, listCards: (state.listCards ?? []).map(card => card.id === cardId
+    ? { ...card, items: card.items.map(item => item.id === itemId ? { ...item, done } : item) }
+    : card) };
+}
+
+function readListCards(cards) {
+  const validId = value => typeof value === 'string' && value.length > 0 && value.length <= 80;
+  const validName = (value, length) => typeof value === 'string' && value.trim() && value.length <= length;
+  const unique = entries => [...new Map(entries.map(entry => [entry.id, entry])).values()];
+  return unique(cards.filter(card => card && validId(card.id) && validName(card.name, 60) &&
+    Object.hasOwn(listIcons, card.icon) && typeof card.color === 'string' && /^#[0-9a-f]{6}$/i.test(card.color) &&
+    Array.isArray(card.items)).map(({ id, name, icon, color, items }) => ({
+    id, name, icon, color, items: unique(items.filter(item => item && validId(item.id) && validName(item.name, 100))
+      .map(({ id, name, done }) => ({ id, name, done: done === true }))),
+  })));
+}
+
+function readPhotoFrame(photo) {
+  if (photo && typeof photo.photoId === 'string' && /^[a-z0-9-]{1,80}$/i.test(photo.photoId) &&
+      Number.isFinite(photo.zoom) && photo.zoom >= 1 && photo.zoom <= 3 &&
+      [0, 90, 180, 270].includes(photo.rotation) &&
+      [photo.x, photo.y].every(value => Number.isFinite(value) && value >= 0 && value <= 100)) {
+    const { photoId, zoom, rotation, x, y } = photo;
+    return { photoId, zoom, rotation, x, y };
+  }
 }
 
 export function parseBackup(raw) {
@@ -500,9 +539,27 @@ export function parseBackup(raw) {
   const ids = new Set();
   const missions = data.missions.map(item => readMission(item, ids));
   const restored = { version: 1, player: data.player, missions };
+  if (Array.isArray(data.listCards)) restored.listCards = readListCards(data.listCards);
+  const profilePhoto = readPhotoFrame(data.profilePhoto);
+  if (profilePhoto) restored.profilePhoto = profilePhoto;
+  if (Array.isArray(data.notebooks)) {
+    restored.notebooks = [...new Map(data.notebooks.filter(book => book &&
+      typeof book.id === 'string' && /^[a-z0-9-]{1,80}$/i.test(book.id) &&
+      typeof book.name === 'string' && book.name.trim() && book.name.length <= 60 &&
+      typeof book.description === 'string' && book.description.length <= 240 &&
+      typeof book.notes === 'string' && book.notes.length <= 30000 &&
+      typeof book.color === 'string' && /^#[0-9a-f]{6}$/i.test(book.color) &&
+      Object.hasOwn(listIcons, book.icon)).map(({ id, name, description, notes, color, icon, cover }) => {
+      const photo = readPhotoFrame(cover);
+      return [id, { id, name, description, notes, color, icon, ...(photo ? { cover: photo } : {}) }];
+    })).values()];
+  }
   if (Array.isArray(data.journalBadges)) {
     restored.journalBadges = [...new Map(data.journalBadges.filter(validJournalBadge).map(
-      ({ id, name, category, subcategory, color, icon }) => [id, { id, name: name ?? (subcategory || attributes[category].name), category, subcategory, color, icon }])).values()];
+      ({ id, name, category, subcategory, marker, color, icon }) => [id, {
+        id, name: name ?? (marker || subcategory || attributes[category].name), color, icon,
+        ...(marker ? { marker } : { category, subcategory }),
+      }])).values()];
   }
   if (Array.isArray(data.customMissionXp)) {
     const values = [...new Set(data.customMissionXp.filter(xp => Number.isSafeInteger(xp) && xp >= 1 && xp <= 1000000))].sort((a, b) => a - b);

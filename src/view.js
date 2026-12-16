@@ -74,15 +74,30 @@ export function fixedList(templates, category) {
     </article>`).join('') || '<p class="muted">Nenhuma missão fixa nesta categoria.</p>';
 }
 
+function photoFrame(photo, preview) {
+  return photo ? `<div class="profile-photo-layer" aria-hidden="true">
+    <img alt=""${preview ? '' : ` data-photo-id="${escape(photo.photoId)}"`} class="${photo.rotation % 180 ? 'is-turned' : ''}"
+      style="--zoom:${photo.zoom};--rotation:${photo.rotation}deg;--photo-x:${photo.x}%;--photo-y:${photo.y}%">
+  </div>` : '';
+}
+
+export function profileHeading(player, level, photo, preview = false) {
+  const image = photoFrame(photo, preview);
+  return `<div class="row profile-heading${photo ? ' has-photo' : ''}">
+    ${image}
+    <div class="profile-identity"><p class="eyebrow"><span>PERFIL DO JOGADOR</span></p>
+    <h1${preview ? '' : ' id="player-title"'}><span>${escape(player)}</span></h1></div>
+    <span class="level-orb" aria-label="Nível ${level}">${level}<small>NÍVEL</small></span>
+  </div>`;
+}
+
 export function status(state, showDescriptions = false, collapsed = new Set()) {
   const { completed, totals } = summarize(state.missions);
   const general = progress(totals.general, 'general');
   const favorite = unlockedTitles(totals).find(item => item.id === state.favoriteTitle);
   const favoriteMission = completed.find(item => item.id === state.favoriteMission);
   return `<section class="hero card" aria-labelledby="player-title">
-    <div class="row"><div><p class="eyebrow">PERFIL DO JOGADOR</p>
-    <h1 id="player-title">${escape(state.player)}</h1></div>
-    <span class="level-orb" aria-label="Nível ${general.level}">${general.level}<small>NÍVEL</small></span></div>
+    ${profileHeading(state.player, general.level, state.profilePhoto)}
     <p class="rank">${general.title}</p>
     ${bar(general, 'general')}
     <div class="hero-foot row"><span><strong>${completed.length}</strong> ${completed.length === 1 ? 'missão concluída' : 'missões concluídas'}</span>
@@ -374,7 +389,7 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
     daily: () => (showOpen ? dailiesPanel(state, visibleGroups, today, matches, order) : '') +
       completedGroup('done-daily', 'daily:'),
   };
-  const options = [['open', 'Abertas'], ['completed', 'Concluídas'], ['all', 'Todas']];
+  const options = [['open', 'Abertas'], ['completed', 'Feitas'], ['all', 'Todas']];
   const type = allTypes ? 'all' : mode === 'category' || mode === 'deadline' ? 'planned' : mode;
   const create = {
     all: ['new', 'Nova missão'], planned: ['new', 'Nova missão'], daily: ['new-daily', 'Nova diária'],
@@ -389,16 +404,16 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
         ${filters.map(([key, label]) =>
           `<button data-action="mission-type" data-id="${key}" aria-pressed="${type === key}">${label}</button>`).join('')}
       </div>
-      ${(type === 'planned' || allTypes) ? `<div class="mission-sort" role="group" aria-label="Organizar planejadas">
-        ${[['category', 'Por categoria'], ['deadline', 'Por prazo']].map(([key, label]) =>
-          `<button class="pill" data-action="mission-view" data-id="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}
-      </div>` : ''}
       <div class="mission-situation"><span>Missões</span><div class="mission-segments" role="group" aria-label="Situação das missões">
         ${options.map(([key, label]) =>
           `<button data-action="mission-visibility" data-id="${key}" aria-pressed="${visibility === key}">${label}</button>`).join('')}
       </div>
       ${sortControls(sort)}
       </div>
+      ${(type === 'planned' || allTypes) ? `<div class="mission-sort" role="group" aria-label="Organizar planejadas">
+        ${[['category', 'Por Categoria'], ['deadline', 'Por Prazo']].map(([key, label]) =>
+          `<button class="pill" data-action="mission-view" data-id="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}
+      </div>` : ''}
       <div class="mission-tools"><div class="mission-search${search.open ? ' is-open' : ''}">
         <button class="soft" type="button" data-action="mission-search" aria-label="${search.open ? 'Fechar busca' : 'Buscar missões'}" aria-expanded="${Boolean(search.open)}" aria-controls="mission-search">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
@@ -672,7 +687,7 @@ export function plannedJournalActivities(state, today = day()) {
     .filter(item => !item.completedAt && !item.project && item.due && item.due >= today);
 }
 
-const journalBadgeName = badge => badge.name || badge.subcategory || trackName(badge.category);
+const journalBadgeName = badge => badge.name || badge.marker || badge.subcategory || trackName(badge.category);
 
 export function journalInlineBadges(badges = []) {
   return Array.from(badges, badge => {
@@ -694,7 +709,7 @@ export function journalView(state, filter, now = new Date()) {
   const offset = (first.getDay() + 6) % 7;
   const daily = journalActivity(state.missions, category, subcategory);
   const allBadges = state.journalBadges ?? [];
-  const badgesByDate = journalBadgesByDay(state.missions, visibleJournalBadges(state, badgeFilter));
+  const badgesByDate = journalBadgesByDay(state.missions, visibleJournalBadges(state, badgeFilter), undefined, state.journal);
   const overflowRows = showPhotos ? 0 : Math.max(0, ...[...badgesByDate]
     .filter(([date]) => date.startsWith(month + '-'))
     .map(([, badges]) => Math.ceil((badges.size - 6) / 3)));
@@ -794,4 +809,59 @@ export function journalView(state, filter, now = new Date()) {
       </div>`}
     </section>
     ${recentJournal(state, marker, recentLimit, badgesByDate)}`;
+}
+
+export function listItemMarkup(item) {
+  return `<li class="row list-card-item" data-list-item="${escape(item.id)}">
+    <span class="list-item-name">${item.done ? `<s>${escape(item.name)}</s>` : escape(item.name)}</span>
+    <div class="actions list-item-actions">
+      <button class="soft" type="button" data-action="list-mission" aria-label="Criar missão" title="Criar missão">☷</button>
+      <button class="soft" type="button" data-action="list-strike" aria-label="${item.done ? 'Desfazer riscado' : 'Riscar item'}" title="${item.done ? 'Desfazer riscado' : 'Riscar item'}">${item.done ? '↶' : '✓'}</button>
+    </div>
+  </li>`;
+}
+
+export function listsView(state, notebooks = false) {
+  return `<div class="page-title row"><h1>Lista</h1><button class="primary" type="button" data-action="${notebooks ? 'notebook-edit' : 'list-edit'}">＋ Novo cartão</button></div>
+    <div class="list-switch" role="group" aria-label="Tipos de lista">
+      <a href="#lists"${notebooks ? '' : ' aria-current="page"'}>Quero Fazer</a>
+      <a href="#lists/cool"${notebooks ? ' aria-current="page"' : ''}>Coisas Legais</a>
+    </div>
+    ${notebooks ? notebookShelf(state.notebooks ?? []) : taskCardList(state)}`;
+}
+
+function taskCardList(state) {
+  return `
+    <div class="list-cards">${(state.listCards ?? []).map(card => `<article class="card list-card" data-list-card="${escape(card.id)}" style="--tone:${card.color}">
+      <div class="row list-card-heading">
+        <h2><span class="list-card-icon" aria-hidden="true">${card.icon}</span> ${escape(card.name)}</h2>
+        ${editPencil('list-edit', card.id, 'Editar cartão')}
+      </div>
+      <ul class="list list-card-items">${card.items.map(listItemMarkup).join('')}</ul>
+      <button class="soft list-add" type="button" data-action="list-add" aria-label="Adicionar item" title="Adicionar item">＋</button>
+      <form class="list-quick-add" hidden>
+        <input name="itemName" maxlength="100" placeholder="Nome do item" aria-label="Nome do item" autocomplete="off">
+        <button class="soft list-quick-confirm" type="submit" aria-label="Salvar item" title="Salvar item" hidden>✓</button>
+      </form>
+    </article>`).join('') || '<p class="card empty">Crie um cartão para guardar suas ideias.</p>'}</div>`;
+}
+
+export function notebookCover(book, photo = book.cover, preview = false) {
+  return `<div class="notebook-cover" style="--book-color:${book.color}">
+    ${photoFrame(photo, preview)}
+    <span class="notebook-icon" aria-hidden="true">${book.icon}</span>
+    <div class="notebook-label"><strong>${escape(book.name)}</strong>
+      ${book.description ? `<span>${escape(book.description)}</span>` : ''}
+    </div>
+  </div>`;
+}
+
+function notebookShelf(books) {
+  return `<div class="notebook-shelf">${books.map(book => `<article class="notebook-card">
+    <button type="button" class="notebook-open" data-action="notebook-open" data-id="${escape(book.id)}">${notebookCover(book)}</button>
+    <div class="notebook-actions">
+      <button type="button" class="soft" data-action="notebook-cover" data-id="${escape(book.id)}" aria-label="Editar foto da capa" title="Editar foto da capa">▧</button>
+      ${editPencil('notebook-edit', book.id, 'Editar cartão')}
+    </div>
+  </article>`).join('') || '<p class="card empty">Crie um cartão para guardar suas anotações.</p>'}</div>`;
 }

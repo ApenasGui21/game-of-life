@@ -152,9 +152,28 @@ export const journalEmotions = {
   confused: { label: 'Confusão', color: '#A0A0A0' },
 };
 
+const extraPersonalIcons = {
+  '🎸': 'Guitarra', '🎹': 'Teclado', '🥁': 'Bateria', '🎤': 'Microfone',
+  '🎬': 'Cinema', '🎭': 'Teatro', '✏️': 'Escrita', '🧩': 'Quebra-cabeça',
+  '🎲': 'Dados', '🧪': 'Ciência', '💻': 'Computador', '💡': 'Ideia',
+  '🧭': 'Bússola', '🗺️': 'Mapa', '🏕️': 'Acampamento', '🏖️': 'Praia',
+  '🌍': 'Mundo', '🚲': 'Bicicleta', '🏊': 'Natação', '⚽': 'Futebol',
+  '🧘': 'Meditação', '👟': 'Caminhada', '💧': 'Água', '🍳': 'Cozinha',
+  '🌱': 'Planta', '🐾': 'Animais', '👥': 'Amigos', '🎁': 'Presente',
+  '💰': 'Finanças', '🛠️': 'Ferramentas', '🧹': 'Limpeza', '🏅': 'Medalha',
+};
+
 export const journalBadgeIcons = {
   '🏋': 'Academia', '⚡': 'Energia', '🏃': 'Corrida', '★': 'Estrela',
   '♥': 'Coração', '☕': 'Café', '♫': 'Música', '🎨': 'Arte',
   '📚': 'Estudo', '📷': 'Foto', '⛰': 'Aventura', '✈': 'Viagem',
   '🎮': 'Jogos', '☾': 'Sono', '✦': 'Brilho', '☀': 'Sol',
+  ...extraPersonalIcons,
+};
+
+export const listIcons = {
+  '✦': 'Ideias', '♫': 'Música', '✈': 'Viagens', '⛰': 'Aventura',
+  '🎨': 'Arte', '🎮': 'Jogos', '📚': 'Estudos', '☕': 'Encontros',
+  '📷': 'Fotografia', '★': 'Favoritos', '⚡': 'Atividades', '♥': 'Pessoal',
+  ...extraPersonalIcons,
 };

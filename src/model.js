@@ -1,4 +1,4 @@
-import { attributes, difficulties, balance, randomMissions, journalEmotions } from './config.js';
+import { attributes, difficulties, balance, randomMissions, journalEmotions, journalBadgeIcons } from './config.js';
 import { titles } from './titles.js';
 
 export const tracks = ['general', ...Object.keys(attributes)];
@@ -282,6 +282,12 @@ export function updateSubcategory(state, attribute, previous, replacement) {
       return { ...item, subcategories: Object.keys(subcategories).length ? subcategories : undefined };
     });
   }
+  if (state.journalBadges) {
+    next.journalBadges = state.journalBadges.flatMap(badge => {
+      if (badge.category !== attribute || badge.subcategory !== previous) return [badge];
+      return name ? [{ ...badge, subcategory: name }] : [];
+    });
+  }
   return next;
 }
 
@@ -411,6 +417,36 @@ export function journalActivity(missions, category, subcategory) {
   return result;
 }
 
+export function validJournalBadge(badge) {
+  return badge && typeof badge.id === 'string' && Boolean(badge.id) &&
+    (badge.name === undefined || (typeof badge.name === 'string' && Boolean(badge.name.trim()) && badge.name.length <= 40)) &&
+    Object.hasOwn(attributes, badge.category) &&
+    typeof badge.subcategory === 'string' && badge.subcategory.length <= 60 &&
+    /^#[0-9a-f]{6}$/i.test(badge.color) && Object.hasOwn(journalBadgeIcons, badge.icon);
+}
+
+export function visibleJournalBadges(state, filter = '') {
+  const badges = state.journalBadges ?? [];
+  if (filter === 'none') return [];
+  const selected = badges.find(badge => 'badge:' + badge.id === filter);
+  return selected ? [selected] : badges;
+}
+
+export function journalBadgesByDay(missions, badges, month) {
+  const dates = new Map();
+  for (const mission of missions) {
+    if (!mission.completedAt) continue;
+    const date = mission.sleep?.date ?? day(new Date(mission.completedAt));
+    if (month && !date.startsWith(month + '-')) continue;
+    const matched = badges.filter(badge => mission.attrs.includes(badge.category) &&
+      (!badge.subcategory || mission.subcategories?.[badge.category] === badge.subcategory));
+    if (!matched.length) continue;
+    if (!dates.has(date)) dates.set(date, new Set());
+    for (const badge of matched) dates.get(date).add(badge);
+  }
+  return dates;
+}
+
 export function parseBackup(raw) {
   const data = JSON.parse(raw);
   if (data?.version !== 1 || typeof data.player !== 'string' ||
@@ -464,6 +500,10 @@ export function parseBackup(raw) {
   const ids = new Set();
   const missions = data.missions.map(item => readMission(item, ids));
   const restored = { version: 1, player: data.player, missions };
+  if (Array.isArray(data.journalBadges)) {
+    restored.journalBadges = [...new Map(data.journalBadges.filter(validJournalBadge).map(
+      ({ id, name, category, subcategory, color, icon }) => [id, { id, name: name ?? (subcategory || attributes[category].name), category, subcategory, color, icon }])).values()];
+  }
   if (Array.isArray(data.customMissionXp)) {
     const values = [...new Set(data.customMissionXp.filter(xp => Number.isSafeInteger(xp) && xp >= 1 && xp <= 1000000))].sort((a, b) => a - b);
     if (values.length) restored.customMissionXp = values;

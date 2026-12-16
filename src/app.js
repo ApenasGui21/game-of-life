@@ -1,11 +1,12 @@
-import { attributes, missionXpOptions, journalEmotions } from './config.js';
-import { complete, day, fromDay, shift, journalActivity, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, projectReady, pinnedProjectTasks, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
+import { attributes, missionXpOptions, journalEmotions, journalBadgeIcons } from './config.js';
+import { complete, day, fromDay, shift, journalActivity, journalBadgesByDay, visibleJournalBadges, validJournalBadge, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, projectReady, pinnedProjectTasks, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
 import { readPhoto, putPhoto, removePhoto, compressPhoto, encodePhoto, decodePhoto } from './photos.js';
-import { status, missions, plannedJournalActivities, evolution, fixedList, escape, sleepView, journalView, projectsView } from './view.js';
+import { status, missions, plannedJournalActivities, evolution, fixedList, escape, sleepView, journalView, journalInlineBadges, projectsView } from './view.js';
 
 const $ = selector => document.querySelector(selector);
 const screen = $('#screen');
+const evolutionHistory = $('#evolution-history');
 const editor = $('#editor');
 const quick = $('#quick');
 const quickCategory = $('#quick-category');
@@ -76,6 +77,11 @@ function render() {
       : view === 'journal' ? journalView(state, journalFilter)
       : view === 'projects' ? projectsView(state, location.hash.split('/')[1], projectFilters.get(location.hash), collapsedGroups, projectSort)
       : view === 'status' ? status(state, showAttributeDescriptions, collapsedGroups) : views[view](state, period);
+    if (evolutionHistory.open) {
+      const list = screen.querySelector(`template[data-evolution-history="${evolutionHistory.dataset.kind}"]`);
+      if (list) $('#evolution-history-list').replaceChildren(list.content.cloneNode(true));
+      else evolutionHistory.close();
+    }
     if (view === 'journal') {
       const carousel = screen.querySelector('.journal-carousel');
       if (carousel) carousel.scrollLeft = scroll;
@@ -620,12 +626,14 @@ function openJournalDay(date) {
     }).catch(() => notify('Não foi possível carregar a foto.'));
   }
   const summaryTags = $('#journal-summary-tags');
+  const badges = journalBadgesByDay(state.missions, visibleJournalBadges(state, journalFilter.badgeFilter), date.slice(0, 7)).get(date);
   summaryTags.innerHTML = [
     ...(entry?.emotions ?? []).map(key => {
       const { label, color } = journalEmotions[key];
       return `<span class="journal-emotion" style="--tone:${color}">${label}</span>`;
     }),
     ...(entry?.markers ?? []).map(name => `<span class="journal-marker">${escape(name)}</span>`),
+    journalInlineBadges(badges),
   ].join('');
   summaryTags.hidden = !summaryTags.children.length;
   const note = $('#journal-summary-note');
@@ -760,6 +768,12 @@ screen.addEventListener('change', event => {
     for (const item of screen.querySelectorAll('.attribute-description')) item.hidden = !showAttributeDescriptions;
     return;
   }
+  if (id === 'journal-badge-filter') {
+    journalFilter.badgeFilter = value;
+    render();
+    $('#journal-badge-filter').focus({ preventScroll: true });
+    return;
+  }
   if (id === 'journal-marker-filter') {
     journalFilter.marker = value;
     journalFilter.recentLimit = 7;
@@ -831,7 +845,129 @@ screen.addEventListener('toggle', event => {
   else collapsedGroups.add(group);
 }, true);
 
-screen.addEventListener('click', event => {
+async function collapseGroup(button) {
+  const group = button.closest('details[data-group]');
+  if (group.classList.contains('is-collapsing')) return;
+  const summary = group.querySelector('summary');
+  const stack = button.parentElement;
+  summary.focus({ preventScroll: true });
+  if (!reducedMotion.matches) {
+    group.classList.add('is-collapsing');
+    summary.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const distance = Math.min(stack.offsetHeight, 72);
+    await button.animate([{ transform: 'translateY(0)' }, { transform: `translateY(-${distance}px)`, opacity: 0 }], {
+      duration: 240, easing: 'ease-in', fill: 'forwards',
+    }).finished;
+    const collapse = stack.animate([{ height: stack.offsetHeight + 'px' },
+      { height: '0px', paddingBlock: '0px', marginBlock: '0px', opacity: 0 }], {
+      duration: 180, easing: 'ease-out', fill: 'forwards',
+    });
+    await collapse.finished;
+    group.open = false;
+    collapse.cancel();
+    button.getAnimations().forEach(animation => animation.cancel());
+    group.classList.remove('is-collapsing');
+  } else {
+    group.open = false;
+    summary.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+}
+
+const journalBadgeDialog = $('#journal-badges');
+const journalBadgeForm = $('#journal-badge-form');
+const badgeFields = journalBadgeForm.elements;
+const badgeList = $('#journal-badge-list');
+const addBadge = $('#journal-badge-add');
+const cancelBadgeEdit = $('#journal-badge-cancel');
+badgeFields.category.replaceChildren(...Object.entries(attributes).map(([key, attr]) => new Option(attr.name, key)));
+badgeFields.icon.replaceChildren(...Object.entries(journalBadgeIcons).map(([icon, label]) => {
+  const option = new Option(icon, icon);
+  option.setAttribute('aria-label', label);
+  return option;
+}));
+
+function syncBadgeSubcategories(selected = '') {
+  const options = subcategoryNames(state, badgeFields.category.value);
+  badgeFields.subcategory.replaceChildren(new Option('Toda a categoria', ''), ...options.map(name => new Option(name, name)));
+  badgeFields.subcategory.value = options.includes(selected) ? selected : '';
+}
+
+function setJournalBadgeForm(badge) {
+  journalBadgeForm.reset();
+  badgeFields.id.value = badge?.id ?? '';
+  if (badge) {
+    badgeFields.badgeName.value = badge.name || badge.subcategory || trackName(badge.category);
+    badgeFields.category.value = badge.category;
+    badgeFields.icon.value = badge.icon;
+    badgeFields.color.value = badge.color;
+  }
+  syncBadgeSubcategories(badge?.subcategory);
+}
+
+function openJournalBadgeForm(badge) {
+  setJournalBadgeForm(badge);
+  journalBadgeForm.hidden = false;
+  addBadge.hidden = true;
+  badgeFields.badgeName.focus();
+}
+
+function closeJournalBadgeForm() {
+  journalBadgeForm.hidden = true;
+  addBadge.hidden = false;
+}
+
+function renderJournalBadges() {
+  badgeList.innerHTML = (state.journalBadges ?? []).map(badge => `<li class="row">
+    <span class="badge-config-label"><span class="journal-badge" style="--badge-color:${badge.color}" aria-hidden="true">${badge.icon}</span>
+    <span><strong>${escape(badge.name || badge.subcategory || trackName(badge.category))}</strong><br>
+      <small class="muted">${escape(trackName(badge.category))}${badge.subcategory ? ' · ' + escape(badge.subcategory) : ''}</small></span></span>
+    <div class="actions"><button class="soft" type="button" data-edit-badge="${escape(badge.id)}">Editar</button>
+      <button class="soft danger" type="button" data-remove-badge="${escape(badge.id)}">Remover</button></div>
+  </li>`).join('');
+}
+
+badgeFields.category.addEventListener('change', () => syncBadgeSubcategories());
+addBadge.addEventListener('click', () => openJournalBadgeForm());
+cancelBadgeEdit.addEventListener('click', () => {
+  closeJournalBadgeForm();
+  addBadge.focus();
+});
+journalBadgeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const id = badgeFields.id.value;
+  const badge = { id: id || crypto.randomUUID(), name: badgeFields.badgeName.value.trim(), category: badgeFields.category.value,
+    subcategory: badgeFields.subcategory.value, color: badgeFields.color.value, icon: badgeFields.icon.value };
+  if (!badge.name || !validJournalBadge(badge)) return notify('Informe um nome para o broche.');
+  void perform(async () => {
+    await save(current => {
+      const badges = current.journalBadges ?? [];
+      if (badge.subcategory && !subcategoryNames(current, badge.category).includes(badge.subcategory)) {
+        throw new Error('Essa subcategoria não está mais disponível.');
+      }
+      return { ...current, journalBadges: id ? badges.map(item => item.id === id ? badge : item) : [...badges, badge] };
+    });
+    closeJournalBadgeForm();
+    renderJournalBadges();
+  });
+});
+badgeList.addEventListener('click', event => {
+  const edit = event.target.closest('[data-edit-badge]');
+  if (edit) {
+    const badge = state.journalBadges.find(item => item.id === edit.dataset.editBadge);
+    if (badge) {
+      openJournalBadgeForm(badge);
+    }
+  }
+  const remove = event.target.closest('[data-remove-badge]');
+  if (remove) void perform(async () => {
+    const id = remove.dataset.removeBadge;
+    await save(current => ({ ...current, journalBadges: current.journalBadges.filter(item => item.id !== id) }));
+    if (badgeFields.id.value === id) closeJournalBadgeForm();
+    renderJournalBadges();
+  });
+});
+
+function handleScreenClick(event) {
   const wheelOption = event.target.closest('[data-wheel-value]');
   if (wheelOption) {
     const wheel = wheelOption.closest('[data-wheel]');
@@ -843,6 +979,26 @@ screen.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || !state) return;
   const { action, id } = button.dataset;
+  if (action === 'collapse-group') {
+    void collapseGroup(button);
+    return;
+  }
+  if (action === 'journal-badges') {
+    closeJournalBadgeForm();
+    renderJournalBadges();
+    journalBadgeDialog.showModal();
+    return;
+  }
+  if (action === 'show-evolution-history') {
+    const list = screen.querySelector(`template[data-evolution-history="${id}"]`);
+    if (!list) return;
+    evolutionHistory.dataset.kind = id;
+    $('#evolution-history-title').textContent = button.closest('section').querySelector('h2').textContent;
+    $('#evolution-history-list').replaceChildren(list.content.cloneNode(true));
+    evolutionHistory.showModal();
+    evolutionHistory.scrollTop = 0;
+    return;
+  }
   const mission = state.missions.find(item => item.id === id);
   if (action === 'mission-order' || action === 'mission-direction') {
     const sort = currentView() === 'projects' ? projectSort : missionSort;
@@ -976,6 +1132,7 @@ screen.addEventListener('click', event => {
   }
   if (action === 'new-daily') openEditor(null, { mode: 'daily' });
   if (action === 'edit-sleep') {
+    if (evolutionHistory.open) evolutionHistory.close();
     sleepDate = id;
     const date = fromDay(id);
     sleepFilter.period = 'calendar';
@@ -1020,7 +1177,9 @@ screen.addEventListener('click', event => {
       await reward(updated, result.previous, result.next);
     });
   }
-});
+}
+screen.addEventListener('click', handleScreenClick);
+evolutionHistory.addEventListener('click', handleScreenClick);
 
 $('#undo-edited-mission').addEventListener('click', event => {
   const id = event.currentTarget.dataset.id;

@@ -151,3 +151,10 @@ export const journalEmotions = {
   angry: { label: 'Raiva', color: '#F07373' },
   confused: { label: 'Confusão', color: '#A0A0A0' },
 };
+
+export const journalBadgeIcons = {
+  '🏋': 'Academia', '⚡': 'Energia', '🏃': 'Corrida', '★': 'Estrela',
+  '♥': 'Coração', '☕': 'Café', '♫': 'Música', '🎨': 'Arte',
+  '📚': 'Estudo', '📷': 'Foto', '⛰': 'Aventura', '✈': 'Viagem',
+  '🎮': 'Jogos', '☾': 'Sono', '✦': 'Brilho', '☀': 'Sol',
+};

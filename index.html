@@ -14,17 +14,37 @@
 <body>
   <header class="top shell">
     <a class="brand" href="#status"><img src="./icons/icon-192.png" alt="" width="42" height="42"> Game of Life</a>
-    <button id="settings-button" class="soft settings-icon" type="button" aria-label="Configurações" title="Configurações">⚙</button>
+    <div class="top-actions"><a class="soft evolution-icon" href="#evolution" aria-label="Evolução" title="Evolução">↗</a>
+    <button id="settings-button" class="soft settings-icon" type="button" aria-label="Configurações" title="Configurações">⚙</button></div>
   </header>
   <main class="shell" id="screen" tabindex="-1"></main>
   <nav aria-label="Telas principais"><div class="nav-inner">
     <a href="#status"><span aria-hidden="true">◇</span>Perfil</a>
     <a href="#missions"><span aria-hidden="true">☷</span>Missões</a>
     <a href="#projects"><span aria-hidden="true">▣</span>Projetos</a>
-    <a href="#evolution"><span aria-hidden="true">↗</span>Evolução</a>
     <a href="#sleep"><span aria-hidden="true">☾</span>Sono</a>
     <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
   </div></nav>
+  <dialog id="journal-badges" aria-labelledby="journal-badges-title">
+    <div class="row dialog-heading"><h2 id="journal-badges-title">Vincular broches</h2><button class="soft" type="button" data-close="journal-badges" autofocus>Fechar</button></div>
+    <p class="muted">O broche aparece nos dias em que você conclui uma missão vinculada.</p>
+    <ul class="list" id="journal-badge-list"></ul>
+    <button class="soft" id="journal-badge-add" type="button">Adicionar broche</button>
+    <form id="journal-badge-form" hidden>
+      <input name="id" type="hidden">
+      <label>Nome do broche<input name="badgeName" maxlength="40" required></label>
+      <div class="form-grid">
+        <label>Categoria<select name="category" required></select></label>
+        <label>Subcategoria<select name="subcategory"></select></label>
+        <label>Ícone<select name="icon" required></select></label>
+        <label>Cor<input name="color" type="color" value="#9eafff"></label>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit">Salvar broche</button>
+        <button class="soft" id="journal-badge-cancel" type="button">Cancelar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="journal-editor" aria-labelledby="journal-title">
     <div class="row journal-dialog-header dialog-heading">
       <h2 id="journal-title" tabindex="-1"></h2>
@@ -152,6 +172,10 @@
       <label>Descrição da conclusão <small>(opcional)</small><textarea name="completionNote" maxlength="1000" rows="3" placeholder="O que você fez?"></textarea></label>
       <button class="primary wide" type="submit">✓ Concluir missão</button>
     </form>
+  </dialog>
+  <dialog id="evolution-history" aria-labelledby="evolution-history-title">
+    <div class="row dialog-heading"><h2 id="evolution-history-title"></h2><button type="button" class="soft" data-close="evolution-history">Fechar</button></div>
+    <div id="evolution-history-list"></div>
   </dialog>
   <dialog id="mission-history" aria-labelledby="mission-history-title">
     <div class="row dialog-heading"><h2 id="mission-history-title"></h2><button type="button" class="soft" data-close="mission-history">Fechar</button></div>

@@ -26,7 +26,7 @@
     <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
   </div></nav>
   <dialog id="journal-editor" aria-labelledby="journal-title">
-    <div class="row journal-dialog-header">
+    <div class="row journal-dialog-header dialog-heading">
       <h2 id="journal-title" tabindex="-1"></h2>
       <div class="actions">
         <button type="button" id="journal-edit-day" class="soft" aria-label="Editar dia" title="Editar dia">✎</button>
@@ -45,7 +45,11 @@
     </section>
     <form id="journal-form" hidden>
       <label>Sobre o dia<textarea name="note" rows="6" maxlength="10000" placeholder="O que aconteceu hoje?"></textarea></label>
-      <label>Foto do dia <small>(opcional)</small><input type="file" name="photo" accept="image/*"></label>
+      <div class="journal-photo-field">
+        <span>Foto do dia <small>(opcional)</small></span>
+        <input id="journal-photo-file" type="file" name="photo" accept="image/*">
+        <label class="soft journal-photo-picker" for="journal-photo-file"><span aria-hidden="true">＋</span> Escolher foto</label>
+      </div>
       <button id="journal-remove-photo" type="button" class="soft" hidden>Remover foto</button>
       <fieldset><legend>Como me senti <small>(até duas emoções)</small></legend>
         <div class="choices" id="journal-emotions"></div>
@@ -61,10 +65,13 @@
   </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="mission-form">
-      <div class="row"><h2 id="editor-title">Nova missão</h2><button type="button" class="soft" data-close="editor">Fechar</button></div>
+      <div class="row dialog-heading"><h2 id="editor-title">Nova missão</h2><button type="button" class="soft" data-close="editor">Fechar</button></div>
       <label>Nome <span class="required-mark" aria-hidden="true">*</span><input name="name" maxlength="100" required placeholder="Ex. Correr 5 km"></label>
       <label>Descrição<textarea name="description" maxlength="1000" rows="2"></textarea></label>
-      <label id="project-group-field" hidden>Grupo do projeto<input name="projectGroup" maxlength="60" list="project-group-options" placeholder="Sem grupo"><datalist id="project-group-options"></datalist></label>
+      <div id="project-group-field" hidden>
+        <label>Grupo do projeto<select name="projectGroupPicker"></select></label>
+        <label id="project-group-new" hidden>Nome do novo grupo<input name="projectGroup" maxlength="60"></label>
+      </div>
       <div class="form-grid">
         <label id="due-field">Prazo<input type="date" name="due" min="0001-01-01" max="9999-12-31"></label>
         <label>Recompensa <span class="required-mark" aria-hidden="true">*</span><select name="missionXp" required></select></label>
@@ -77,8 +84,8 @@
         <button id="add-mini-mission" class="soft" type="button">＋ Adicionar mini missão</button>
       </fieldset>
       <fieldset id="recurrence-fields" hidden><legend>Recorrência</legend>
-        <label id="recurrence-start">Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
         <label>Frequência <span class="required-mark" aria-hidden="true">*</span><select name="recurrencePattern"></select></label>
+        <label id="recurrence-start">Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
         <label id="recurrence-weekday">Dia da semana <span class="required-mark" aria-hidden="true">*</span><select name="recurrenceWeekday"></select></label>
         <label id="recurrence-first-week" hidden>Início da recorrência<select name="recurrenceFirstWeek"><option value="next">Semana A · Próximo dia escolhido</option><option value="following">Semana B · Uma semana depois</option></select></label>
       </fieldset>
@@ -94,16 +101,16 @@
   </dialog>
   <dialog id="widget-entry" aria-labelledby="widget-entry-title">
     <form id="widget-entry-form">
-      <div class="row"><h2 id="widget-entry-title">Registrar missão feita</h2><button type="button" class="soft" data-close="widget-entry" autofocus>Fechar</button></div>
+      <div class="row dialog-heading"><h2 id="widget-entry-title">Registrar missão feita</h2><button type="button" class="soft" data-close="widget-entry" autofocus>Fechar</button></div>
       <label>Título<input name="title" maxlength="100" required></label>
-      <label>XP<input name="xp" type="number" min="1" max="1000000" step="1" value="25" required inputmode="numeric"></label>
+      <label>XP<select name="xp" required></select></label>
       <fieldset><legend>Categorias</legend><div id="widget-attributes" class="choices"></div></fieldset>
       <p id="widget-entry-error" class="inline-error" role="alert"></p>
       <button class="primary wide">Salvar como concluída</button>
     </form>
   </dialog>
   <dialog id="quick" aria-labelledby="quick-title">
-    <div class="row"><h2 id="quick-title">Registro</h2><button type="button" class="soft" data-close="quick">Fechar</button></div>
+    <div class="row dialog-heading"><h2 id="quick-title">Registro</h2><button type="button" class="soft" data-close="quick">Fechar</button></div>
     <label class="quick-category">Categoria<select id="quick-category"></select></label>
     <label class="quick-category">Data da atividade<input id="quick-date" type="date" required></label>
     <label>Descrição deste registro <textarea id="quick-note" maxlength="1000" rows="2"></textarea></label>
@@ -111,7 +118,7 @@
     <button class="soft wide" id="new-fixed">＋ Criar fixa e concluir</button>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
-    <div class="row"><h2 id="settings-title">Configurações</h2><button type="button" class="soft" data-close="settings">Fechar</button></div>
+    <div class="row dialog-heading"><h2 id="settings-title">Configurações</h2><button type="button" class="soft" data-close="settings">Fechar</button></div>
     <form id="player-form">
       <label>Nome do jogador<input name="player" maxlength="40" required></label>
       <label>Título favorito<select name="favoriteTitle"></select></label>
@@ -120,6 +127,11 @@
       <button class="primary wide">Salvar perfil</button>
     </form>
     <button class="soft wide" type="button" id="manage-subcategories">Gerenciar subcategorias</button>
+    <form class="backup" id="mission-xp-form">
+      <label>Valores de XP das missões<input name="values" required placeholder="5, 10, 25, 500"></label>
+      <p class="muted">Separe os valores por vírgula.</p>
+      <button type="submit" class="soft wide">Salvar valores de XP</button>
+    </form>
     <section class="backup">
       <h3>Backup do progresso</h3>
       <p class="muted">Importar um arquivo substitui o progresso deste aparelho.</p>
@@ -130,21 +142,28 @@
     <button id="install" class="soft" hidden>Instalar aplicativo</button>
   </dialog>
   <dialog id="subcategory-manager" aria-labelledby="subcategory-manager-title">
-    <div class="row"><h2 id="subcategory-manager-title">Gerenciar subcategorias</h2><button type="button" class="soft" data-close="subcategory-manager">Fechar</button></div>
+    <div class="row dialog-heading"><h2 id="subcategory-manager-title">Gerenciar subcategorias</h2><button type="button" class="soft" data-close="subcategory-manager">Fechar</button></div>
     <label>Categoria<select id="subcategory-manager-attribute"></select></label>
     <div id="subcategory-manager-list" class="stack"></div>
   </dialog>
+  <dialog id="recurring-completion" aria-labelledby="recurring-completion-title">
+    <form id="recurring-completion-form">
+      <div class="row dialog-heading"><h2 id="recurring-completion-title">Concluir recorrente</h2><button class="soft" type="button" data-close="recurring-completion">Cancelar</button></div>
+      <label>Descrição da conclusão <small>(opcional)</small><textarea name="completionNote" maxlength="1000" rows="3" placeholder="O que você fez?"></textarea></label>
+      <button class="primary wide" type="submit">✓ Concluir missão</button>
+    </form>
+  </dialog>
   <dialog id="mission-history" aria-labelledby="mission-history-title">
-    <div class="row"><h2 id="mission-history-title"></h2><button type="button" class="soft" data-close="mission-history">Fechar</button></div>
+    <div class="row dialog-heading"><h2 id="mission-history-title"></h2><button type="button" class="soft" data-close="mission-history">Fechar</button></div>
     <ul id="mission-history-dates" class="list"></ul>
   </dialog>
   <dialog id="mission-examples" aria-labelledby="mission-examples-title">
-    <div class="row"><h2 id="mission-examples-title">Missões de exemplo</h2><button class="soft" type="button" data-close="mission-examples">Fechar</button></div>
+    <div class="row dialog-heading"><h2 id="mission-examples-title">Missões de exemplo</h2><button class="soft" type="button" data-close="mission-examples">Fechar</button></div>
     <div id="mission-examples-list" class="stack"></div>
   </dialog>
   <dialog id="level-dialog" class="reward" aria-labelledby="reward-title">
     <div id="reward-particles" aria-hidden="true"></div>
-    <h2 id="reward-title">Subiu de nível!</h2>
+    <div class="dialog-heading"><h2 id="reward-title">Subiu de nível!</h2></div>
     <p id="reward-xp" class="muted"></p>
     <p id="reward-track"></p>
     <p id="reward-level" aria-live="polite"></p>
@@ -153,7 +172,7 @@
     <button id="reward-continue" class="primary wide" data-close="level-dialog" hidden>Fechar</button>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
-    <h2 id="confirm-title"></h2><p id="confirm-copy"></p>
+    <div class="dialog-heading"><h2 id="confirm-title"></h2></div><p id="confirm-copy"></p>
     <div class="actions"><button type="button" class="soft" data-close="confirm-dialog">Cancelar</button><button type="button" class="primary" id="confirm-action">Confirmar</button></div>
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>

@@ -120,11 +120,11 @@ export function recordRandom(state, now = new Date()) {
 }
 
 export const recurrenceLabels = {
-  weekly: 'Semanal, no dia escolhido',
-  fortnight: 'A cada duas semanas (14 dias)',
-  monthly: 'Mensal, no dia da data inicial',
-  first: 'No primeiro dia do mês',
-  last: 'No último dia do mês',
+  weekly: 'Semanal',
+  fortnight: 'A cada 2 Semanas',
+  monthly: 'Mensal',
+  first: 'Primeiro dia do Mês',
+  last: 'Último dia do Mês',
 };
 
 export function nextRecurringOccurrence(template, missions, today = day()) {
@@ -160,21 +160,28 @@ export function nextRecurringOccurrence(template, missions, today = day()) {
     })) } : {}) };
 }
 
-export function recordRecurring(state, id, now = new Date()) {
+export function recordRecurring(state, id, now = new Date(), completionNote = '') {
   const date = day(now);
   for (const template of state.recurringMissions ?? []) {
     const item = nextRecurringOccurrence(template, state.missions, date);
     if (item.id !== id) continue;
     const { recurrence, seriesId, ...mission } = item;
     const timestamp = now.toISOString();
+    const note = completionNote.trim();
     return { ...state, missions: [...state.missions, { ...mission, quick: true,
+      ...(note ? { completionNote: note.slice(0, 1000) } : {}),
       createdAt: timestamp, completedAt: timestamp }] };
   }
   return state;
 }
 
+export function pinnedProjectTasks(project, tasks) {
+  const ids = project.pinnedTaskIds ?? (project.nextTaskId ? [project.nextTaskId] : []);
+  return ids.flatMap(id => tasks.filter(task => task.id === id && !task.completedAt));
+}
+
 export function nextProjectTask(project, tasks) {
-  return tasks.find(task => task.id === project.nextTaskId && !task.completedAt) ??
+  return pinnedProjectTasks(project, tasks)[0] ??
     tasks.find(task => !task.completedAt);
 }
 
@@ -446,16 +453,21 @@ export function parseBackup(raw) {
       throw new Error('O backup contém uma mini missão inválida.');
     }
     return { id, name, description, due, difficulty, xp, attrs, createdAt, completedAt,
+      ...(typeof item.completionNote === 'string' && item.completionNote.length <= 1000 && item.completionNote.trim() ? { completionNote: item.completionNote.trim() } : {}),
       ...(miniMissions?.length ? { miniMissions: miniMissions.map(({ id, title, done }) => ({ id, title, done })) } : {}),
       ...(item.quick ? { quick: true } : {}),
       ...(sleep ? { sleep } : {}),
       ...(Object.keys(subcategories).length ? { subcategories } : {}),
-      ...(item.project === true ? { project: true, ...(typeof item.nextTaskId === 'string' ? { nextTaskId: item.nextTaskId } : {}) } : {}),
+      ...(item.project === true ? { project: true, ...(Array.isArray(item.pinnedTaskIds) ? { pinnedTaskIds: [...new Set(item.pinnedTaskIds.filter(id => typeof id === 'string'))].slice(0, 3) } : {}), ...(typeof item.nextTaskId === 'string' ? { nextTaskId: item.nextTaskId } : {}) } : {}),
       ...(typeof item.projectId === 'string' ? { projectId: item.projectId, ...(typeof item.projectGroup === "string" && item.projectGroup.trim() && item.projectGroup.length <= 60 ? { projectGroup: item.projectGroup.trim() } : {}) } : {}) };
   };
   const ids = new Set();
   const missions = data.missions.map(item => readMission(item, ids));
   const restored = { version: 1, player: data.player, missions };
+  if (Array.isArray(data.customMissionXp)) {
+    const values = [...new Set(data.customMissionXp.filter(xp => Number.isSafeInteger(xp) && xp >= 1 && xp <= 1000000))].sort((a, b) => a - b);
+    if (values.length) restored.customMissionXp = values;
+  }
   if (missions.some(item => item.completedAt && item.id === data.favoriteMission)) restored.favoriteMission = data.favoriteMission;
   if (Object.hasOwn(attributes, data.favoriteAttribute)) restored.favoriteAttribute = data.favoriteAttribute;
   if (typeof data.favoriteTitle === "string" && /^(general|[a-z]+):[1-9][0-9]*$/.test(data.favoriteTitle)) restored.favoriteTitle = data.favoriteTitle;

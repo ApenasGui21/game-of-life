@@ -6,7 +6,7 @@ export const attributes = {
   exploration: { name: 'Exploração', icon: '⌖', color: '#f8dc65', description: 'Viagens, trilhas e novas experiências.' },
   vitality: { name: 'Vitalidade', icon: '♡', color: '#a2e9ab', description: 'Organização, finanças, hábitos, aparência, descanso e bem-estar.' },
 };
-export const missionXpOptions = [5, 10, 15, 20, 25, 50, 75, 100, 150, 200, 250];
+export const missionXpOptions = [5, 10, 15, 20, 25, 50, 75, 100, 150, 200, 250, 500];
 export const difficulties = {
   trivial: ['Muito fácil', 10], easy: ['Fácil', 25], medium: ['Média', 50],
   hard: ['Difícil', 100], epic: ['Épica', 250], legendary: ['Lendária', 500],

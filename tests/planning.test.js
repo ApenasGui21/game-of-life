@@ -64,7 +64,7 @@ test('random mission rotates through 122 options and credits five XP once per da
   assert.match(status(recordedToday), /Missão anterior preservada/);
   assert.match(status(fresh()), /Missão aleatória/);
   assert.doesNotMatch(status(fresh()), /Próximas missões/);
-  assert.match(missions(fresh(), 'random'), /Missão aleatória/);
+  assert.doesNotMatch(missions(fresh(), 'all-category'), /Missão aleatória|Aleatórias/);
   assert.doesNotMatch(missions(fresh(), 'deadline'), /Novo projeto|Nova diária/);
   assert.match(projectsView(fresh()), /Novo projeto/);
 });

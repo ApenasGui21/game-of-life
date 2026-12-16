@@ -52,15 +52,19 @@ test('today shows recurring and due items beneath attributes, and project gating
     missions: [
       { ...base, id: 'today', name: 'Entrega de hoje', due: today },
       { ...base, id: 'tomorrow', name: 'Outra data', due: day(shift(new Date(), 1)) },
+      { ...base, id: "limit", name: "Quarto dia", due: day(shift(new Date(), 4)) },
+      { ...base, id: "outside", name: "Quinto dia", due: day(shift(new Date(), 5)) },
       { ...base, id: 'project', name: 'Projeto de teste', project: true, due: '' },
     ],
   };
   const html = status(state);
-  assert.ok(html.indexOf('Atributos') < html.indexOf('Missões do dia'));
+  assert.ok(html.indexOf('Atributos') < html.indexOf('profile-random'));
   assert.match(html, /Missão aleatória[\s\S]*Diária de teste[\s\S]*Entrega de hoje/);
-  assert.doesNotMatch(html, /Outra data/);
+  assert.match(html, /Prazo para hoje[\s\S]*Prazo nos próximos 4 dias[\s\S]*Outra data[\s\S]*Quarto dia/);
+  assert.doesNotMatch(html, /Quinto dia/);
+  assert.match(status(state, false, new Set(["profile-daily"])), /data-group="profile-daily">/);
   assert.match(projectsView(state), /href="#projects\/project">/);
-  assert.match(projectsView(state, 'project'), /data-id="project" disabled>Concluir projeto/);
+  assert.match(projectsView(state, 'project'), /data-id="project">Concluir projeto/);
   assert.doesNotMatch(missions(state), /Projeto de teste|data-id="projects"/);
   assert.match(missions(state), /data-id="category" aria-pressed="true"/);
 });

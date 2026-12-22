@@ -1,5 +1,5 @@
-import { attributes, journalEmotions } from './config.js';
-import { dailyCompleted, dailyEntryId, journalActivity, journalBadgesByDay, visibleJournalBadges, journalMarkerNames, sleepMoods, sleepSettings, projectReady, nextProjectTask, pinnedProjectTasks, nextRecurringOccurrence, recurrenceLabels, randomMission, day, fromDay, monday, periodStart, progress, shift, summarize, missionHistoryKey, trackName, unlockedTitles } from './model.js';
+import { attributes } from './config.js';
+import { goalProgress, dailyCompleted, dailyEntryId, journalActivity, journalBadgesByDay, visibleJournalBadges, journalMarkerNames, journalEmotionOptions, sleepMoods, sleepSettings, projectReady, nextProjectTask, pinnedProjectTasks, nextRecurringOccurrence, recurrenceLabels, randomMission, day, fromDay, monday, periodStart, progress, shift, summarize, missionHistoryKey, trackName, unlockedTitles } from './model.js';
 
 export const escape = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -12,6 +12,12 @@ const xp = value => num.format(value) + ' XP';
 function tag(key, subcategory) {
   const { name, icon, color } = attributes[key];
   return `<span class="tag attribute-tag" style="--tone:${color}"><span aria-hidden="true">${icon}</span> ${name}${subcategory ? ' <span class="tag-subcategory">· ' + escape(subcategory) + '</span>' : ''}</span>`;
+}
+function missionTags(item) {
+  return item.attrs.map(key => tag(key, item.subcategories?.[key])).join('');
+}
+function auraTone(item) {
+  return attributes[item.attrs?.[0]]?.color ?? '#bfa8f5';
 }
 function bar(p, key) {
   const value = p.max ? p.cost : p.remaining;
@@ -30,7 +36,7 @@ function missionHeading(mission, completedAt = mission.completedAt, editor = '',
     : mission.due ? 'Prazo ' + short.format(fromDay(mission.due)) : '';
   return `<div class="row mission-heading"><div class="mission-identity">
     <h3>${repetitions > 1 ? `<button type="button" class="mission-repeat" data-action="mission-history" data-id="${escape(mission.id)}" aria-label="Ver ${repetitions} conclusões de ${escape(mission.name)}">${num.format(repetitions)}x</button> ` : ''}${completedAt ? '<span class="mission-done-mark" aria-label="Concluída">✓</span> ' : ''}${escape(mission.name)}</h3>
-    <div class="tags">${mission.attrs.map(key => tag(key, mission.subcategories?.[key])).join('')}</div>
+    <div class="tags">${missionTags(mission)}</div>
     ${mission.description ? `<p class="description muted">${escape(mission.description)}</p>` : ''}
     ${completedAt && repetitions === 1 && mission.completionNote ? `<p class="description muted mission-completion-note">${escape(mission.completionNote)}</p>` : ''}
     ${actions}
@@ -41,7 +47,15 @@ function missionHeading(mission, completedAt = mission.completedAt, editor = '',
     </div></div>`;
 }
 
+function missionPin(mission) {
+  if (mission.completedAt) return '';
+  const action = mission.seriesId ? 'pin-recurring' : 'pin-mission';
+  const label = mission.pinned ? 'Desafixar' : 'Fixar';
+  return `<button class="soft recurring-pin" type="button" data-action="${action}" data-id="${escape(mission.seriesId ?? mission.id)}" aria-pressed="${Boolean(mission.pinned)}" title="${label} no Perfil">${mission.pinned ? '★' : '☆'} ${label}</button>`;
+}
+
 function missionCard(mission, ready = true, repetitions = 1, secondary = '') {
+  if (mission.goal) return quantitativeCard(mission);
   if (mission.dailyTemplate) return dailyCard(mission, false, true, mission.linkedSleep);
   const done = Boolean(mission.completedAt);
   const id = escape(mission.id);
@@ -49,27 +63,27 @@ function missionCard(mission, ready = true, repetitions = 1, secondary = '') {
     mission.id.startsWith('recurring:') ? 'Recorrente' : mission.id.startsWith('daily:') ? 'Diária' : mission.id.startsWith('random:') ? 'Aleatória'
       : mission.quick ? 'Registro' : mission.project ? 'Bônus do projeto'
       : mission.projectId ? 'Tarefa do projeto' : '',
-    mission.recurrence ? recurrenceLabels[mission.recurrence.pattern] : '',
+    mission.recurrence && mission.recurrence.pattern !== 'daily' ? recurrenceLabels[mission.recurrence.pattern] : '',
   ].filter(Boolean);
   const editor = mission.seriesId ? editPencil('edit-recurring', mission.seriesId, 'Editar série')
-    : editPencil('edit', mission.id);
-  const complete = mission.seriesId
+    : mission.sleep ? editPencil('edit-sleep', mission.sleep.date, 'Editar registro de sono')
+    : mission.id.startsWith('goal:') ? '' : editPencil('edit', mission.id);
+  const complete = mission.linkedSleep ? '<a href="#sleep">Registrar sono</a>' : mission.seriesId
     ? `<button class="primary" data-action="complete-recurring" data-id="${id}">✓ Concluir</button>`
     : `<button class="primary" data-action="complete" data-id="${id}"${!ready || mission.waitingForTasks ? ' disabled' : ''}>${mission.project ? 'Concluir projeto' : '✓ Concluir'}</button>`;
-  return `<article class="card mission">
-    ${missionHeading(mission, mission.completedAt, editor,
+  return `<article class="card mission mission-aura" style="--mission-accent:${auraTone(mission)}">
+    ${missionHeading(mission, mission.completedAt, editor + missionPin(mission) + (done ? '' : secondary),
       (meta.length ? `<p class="meta">${meta.join(' · ')}</p>` : '') +
       (mission.miniMissions?.length ? `<ul class="mini-missions" aria-label="Mini missões">${mission.miniMissions.map(item =>
         `<li><label><input type="checkbox" data-mini-id="${escape(item.id)}" data-parent-id="${id}"${done || item.done ? ' checked' : ''}${done ? ' disabled' : ''}>
           <span>${escape(item.title)}</span></label></li>`).join('')}</ul>` : '') +
-      (done || secondary ? '' : `<div class="row mission-actions">${complete}</div>`), repetitions)}
-    ${!done && secondary ? `<div class="row mission-actions project-task-actions">${complete}${secondary}</div>` : ''}
+      (done ? '' : `<div class="row mission-actions">${complete}</div>`), repetitions)}
   </article>`;
 }
 export function fixedList(templates, category) {
   return templates.filter(item => item.attrs.includes(category)).map(item =>
-    `<article class="card mission quick-card"><div class="row"><h3>${escape(item.name)}</h3><button type="button" class="soft mission-pencil" data-edit-template="${escape(item.id)}" aria-label="Editar missão fixa">✎</button></div>
-      <div class="quick-card-meta">${item.attrs.map(key => tag(key, item.subcategories?.[key])).join('')}<strong class="meta">+${xp(item.xp)}</strong></div>
+    `<article class="card mission quick-card mission-aura" style="--mission-accent:${auraTone(item)}"><div class="row"><h3>${escape(item.name)}</h3><button type="button" class="soft mission-pencil" data-edit-template="${escape(item.id)}" aria-label="Editar missão fixa">✎</button></div>
+      <div class="quick-card-meta">${missionTags(item)}<strong class="meta">+${xp(item.xp)}</strong></div>
       <button class="primary wide" data-template="${escape(item.id)}">Concluir</button>
     </article>`).join('') || '<p class="muted">Nenhuma missão fixa nesta categoria.</p>';
 }
@@ -89,6 +103,58 @@ export function profileHeading(player, level, photo, preview = false) {
     <h1${preview ? '' : ' id="player-title"'}><span>${escape(player)}</span></h1></div>
     <span class="level-orb" aria-label="Nível ${level}">${level}<small>NÍVEL</small></span>
   </div>`;
+}
+
+function goalAmount(value, unit) {
+  if (unit === 'count') return num.format(value);
+  const hours = Math.floor(value / 60);
+  const minutes = value % 60;
+  return hours ? `${hours} h${minutes ? ` ${minutes} min` : ''}` : `${minutes} min`;
+}
+
+function quantitativeCard(mission) {
+  const goal = mission.goal;
+  const now = new Date();
+  const { start, end, value, key } = goalProgress(goal, now);
+  const done = value >= goal.target;
+  const history = Object.entries(goal.history ?? {}).filter(([id]) => id !== key)
+    .sort(([, a], [, b]) => b.start.localeCompare(a.start));
+  const range = (first, last) => short.format(fromDay(first)) + ' – ' + short.format(fromDay(last));
+  return `<article class="card goal-card mission-aura${done ? ' goal-achieved' : ''}" style="--mission-accent:${auraTone(goal)}">
+    <div class="goal-card-header">
+      <div class="goal-card-title">
+        <h2>${escape(goal.name)}</h2>
+        ${goal.attrs?.length ? `<div class="tags">${missionTags(goal)}</div>` : ''}
+      </div>
+      <div class="goal-card-tools">
+        <div class="goal-card-edit-row">
+          <div class="goal-card-meta">
+            ${goal.xp && !goal.noReward ? '<strong class="xp">+' + xp(goal.xp) + '</strong>' : ''}
+            <small class="muted">${range(start, end)}</small>
+          </div>
+          ${editPencil('edit-recurring', goal.id, 'Editar recorrente')}
+        </div>
+        <div class="goal-card-options">${done ? '' : missionPin(mission)}</div>
+      </div>
+    </div>
+    <div class="goal-progress-row">
+      <form class="goal-progress-form" data-goal-id="${escape(goal.id)}" data-goal-window="${key}" data-amount-unit="${goal.unit}">
+        <label class="goal-amount-field">
+          <input name="amount" type="text" inputmode="${goal.unit === 'time' ? 'decimal' : 'numeric'}"
+            aria-label="${goal.unit === 'time' ? 'Quantidade em horas' : 'Quantidade'}" required value="${goal.unit === 'time' ? '0,5' : '1'}">
+        </label>
+        <button type="submit" class="primary" value="add" aria-label="Adicionar progresso" title="Adicionar progresso">+</button>
+        <button type="submit" class="primary" value="subtract" aria-label="Subtrair progresso" title="Subtrair progresso"${value ? '' : ' disabled'}>−</button>
+      </form>
+      <div class="goal-progress-track">
+        <div class="row goal-progress-label"><strong>${goalAmount(value, goal.unit)} de ${goalAmount(goal.target, goal.unit)}${goal.unit === 'count' ? ' vezes' : ''}</strong>
+          ${done ? '<span>✓ Objetivo atingido</span>' : ''}</div>
+        <progress aria-label="Progresso da recorrente" max="${goal.target}" value="${Math.min(value, goal.target)}"></progress>
+      </div>
+    </div>
+    ${history.length ? `<details class="goal-history"><summary>Histórico</summary><ul class="list">${history.map(([, entry]) =>
+      `<li class="row"><span>${range(entry.start, entry.end)} · ${({ week: 'Semana', month: 'Mês', day: 'Dia', fortnight: 'Quinzena' })[entry.period]}</span><strong>${goalAmount(entry.value, entry.unit)} / ${goalAmount(entry.target, entry.unit)}</strong></li>`).join('')}</ul></details>` : ''}
+  </article>`;
 }
 
 export function status(state, showDescriptions = false, collapsed = new Set()) {
@@ -113,10 +179,14 @@ export function status(state, showDescriptions = false, collapsed = new Set()) {
   <div class="attributes">${Object.entries(attributes).map(([key, attr]) => {
     const p = progress(totals[key], key);
     return `<article class="card attribute" style="--tone:${attr.color}">
-      <div class="row"><h3><span class="symbol" aria-hidden="true">${attr.icon}</span>${attr.name}</h3><span class="level-chip">Nv. ${p.level}</span></div>
-      <p class="attribute-rank">${p.title}</p>
-      <p class="attribute-description"${showDescriptions ? '' : ' hidden'}>${attr.description}</p>
-      ${bar(p, key)}</article>`;
+      <span class="symbol" aria-hidden="true">${attr.icon}</span>
+      <div class="profile-attribute-body">
+        <div class="row profile-attribute-heading"><h3>${attr.name}</h3><span class="level-chip">Nv. ${p.level}</span></div>
+        <p class="attribute-rank">${p.title}</p>
+        <p class="attribute-description"${showDescriptions ? '' : ' hidden'}>${attr.description}</p>
+        ${bar(p, key)}
+      </div>
+    </article>`;
   }).join('')}</div>
   ${divider}
   ${missionsToday(state, collapsed)}
@@ -128,12 +198,12 @@ export function status(state, showDescriptions = false, collapsed = new Set()) {
 function completedToday(state, completed, today = day()) {
   const entries = completed.filter(item => (item.sleep?.date ?? day(new Date(item.completedAt))) === today).reverse();
   const ids = new Set(entries.map(item => item.id));
-  const linked = (state.dailyMissions ?? []).find(item => item.id === sleepSettings(state).dailyId);
+  const linked = [...(state.dailyMissions ?? []), ...(state.recurringMissions ?? [])].find(item => item.id === sleepSettings(state).dailyId);
   if (linked && !ids.has(dailyEntryId(linked.id, today)) && dailyCompleted(state, linked.id, today, ids)) {
     entries.push({ name: linked.name, xp: 0 });
   }
   return `<section aria-labelledby="profile-completed-title">
-    <h2 id="profile-completed-title" class="section-title">Missões feitas hoje</h2>
+    <h2 id="profile-completed-title" class="section-title">Missões feitas hoje <small class="profile-group-count">${num.format(entries.length)}</small></h2>
     ${completedList(entries, linked) || '<p class="card empty">Nenhuma missão feita hoje.</p>'}
   </section>`;
 }
@@ -145,7 +215,7 @@ function recentlyCompleted(completed, today = day()) {
     return date >= first && date < today;
   });
   return `<section aria-labelledby="profile-recent-title">
-    <h2 id="profile-recent-title" class="section-title">Missões feitas nos últimos 3 dias</h2>
+    <h2 id="profile-recent-title" class="section-title">Missões feitas nos últimos 3 dias <small class="profile-group-count">${num.format(entries.length)}</small></h2>
     ${completedList(entries, null, true) || '<p class="card empty">Nenhuma missão feita nos três dias anteriores.</p>'}
   </section>`;
 }
@@ -156,18 +226,19 @@ function completedList(entries, linked, showDate = false) {
     `<li class="row"><span><span class="mission-done-mark" aria-hidden="true">✓</span> ${escape(item.name)}
       ${showDate ? `<br><small class="muted">${short.format(fromDay(item.sleep?.date ?? day(new Date(item.completedAt))))}</small>` : ''}</span>
       <div class="actions profile-completed-actions">
-      ${item.xp ? `<strong class="mission-done-mark">+${xp(item.xp)}</strong>` : ''}
-      ${item.sleep ? editPencil('edit-sleep', item.sleep.date, 'Editar registro de sono')
-        : item.id ? editPencil('edit', item.id) : editPencil('edit-daily', linked.id, 'Editar diária vinculada')}
+      ${item.xp ? `<strong class="xp">+${xp(item.xp)}</strong>` : ''}
+      <div class="completed-mission-buttons">${item.sleep ? editPencil('edit-sleep', item.sleep.date, 'Editar registro de sono')
+        : item.id?.startsWith('goal:') ? '' : item.id ? editPencil('edit', item.id) : editPencil(linked.recurrence ? 'edit-recurring' : 'edit-daily', linked.id, 'Editar diária vinculada')}
+      </div>
       </div></li>`).join('')}</ul>`;
 }
 
 const collapseGroupButton = '<button class="soft collapse-group" type="button" data-action="collapse-group" aria-label="Recolher grupo" title="Recolher grupo"><span aria-hidden="true">⬆</span></button>';
 
-function profileGroup(key, title, content, collapsed) {
+function profileGroup(key, title, content, collapsed, count) {
   const group = 'profile-' + key;
   return `<details class="mission-group" data-group="${group}"${collapsed.has(group) ? '' : ' open'}>
-    <summary><span>${title}</span></summary>
+    <summary><span>${title}</span><small class="profile-group-count">${num.format(count)}</small></summary>
     <div class="stack">${content}${collapseGroupButton}</div>
   </details>`;
 }
@@ -175,29 +246,40 @@ function profileGroup(key, title, content, collapsed) {
 function missionsToday(state, collapsed, today = day()) {
   const done = new Set(state.missions.filter(item => item.completedAt).map(item => item.id));
   const dailies = state.dailyMissions ?? [];
-  const dated = [...state.missions, ...recurringOccurrences(state, today)];
+  const recurring = recurringOccurrences(state, today);
+  const random = randomMission(today);
+  const savedRandom = state.missions.find(item => item.id === random.id);
+  const randomPinned = !savedRandom && state.pinnedRandomId === random.id;
+  const isPinned = item => item.pinned && !item.completedAt &&
+    (!item.goal || goalProgress(item.goal, fromDay(today)).value < item.goal.target);
+  const pinned = [...recurring, ...state.missions.filter(item => item.id !== random.id)].filter(isPinned);
+  const unpinned = recurring.filter(item => !isPinned(item));
+  const daily = unpinned.filter(item => item.recurrence.pattern === 'daily' && item.due === today);
+  const dated = [...state.missions.filter(item => !isPinned(item)), ...unpinned.filter(item => item.recurrence.pattern !== 'daily')];
   const due = dated.filter(item => item.due === today);
   const limit = day(shift(fromDay(today), 5));
-  const upcoming = dated.filter(item => !item.completedAt && item.due > today && item.due <= limit)
+  const upcoming = dated.filter(item => !item.completedAt && item.due > today &&
+      (item.due <= limit || item.pinned || item.goal))
     .sort((a, b) => a.due.localeCompare(b.due));
-  const cards = items => items.map(item => missionCard(item, !item.project || projectReady(state.missions, item.id))).join('');
+  const cards = items => [...items].sort(pinnedFirst).map(item => missionCard(item, !item.project || projectReady(state.missions, item.id))).join('');
   return [
-    profileGroup('random', 'Aleatória', randomPanel(state, today), collapsed),
-    dailies.length ? profileGroup('daily', 'Diárias', dailies.map(item =>
-      dailyCard(item, dailyCompleted(state, item.id, today, done), false, sleepSettings(state).dailyId === item.id)).join(''), collapsed) : '',
-    due.length ? profileGroup('due', 'Prazo para hoje', cards(due), collapsed) : '',
-    profileGroup('upcoming', 'Prazo nos próximos 5 dias', cards(upcoming) ||
-      '<p class="muted">Nenhuma missão com prazo nos próximos cinco dias.</p>', collapsed),
+    pinned.length || randomPinned ? profileGroup('pinned', 'Fixadas', cards(pinned) + (randomPinned ? randomPanel(state, today) : ''), collapsed, pinned.length + Number(randomPinned)) : '',
+    randomPinned ? '' : profileGroup('random', 'Aleatória', randomPanel(state, today), collapsed, 1),
+    daily.length || dailies.length ? profileGroup('daily', 'Diárias', cards(daily) + dailies.map(item =>
+      dailyCard(item, dailyCompleted(state, item.id, today, done), false, sleepSettings(state).dailyId === item.id)).join(''), collapsed, daily.length + dailies.length) : '',
+    due.length ? profileGroup('due', 'Prazo para hoje', cards(due), collapsed, due.length) : '',
+    profileGroup('upcoming', upcoming.some(item => item.due > limit) ? 'Próximas missões' : 'Prazo nos próximos 5 dias', cards(upcoming) ||
+      '<p class="muted">Nenhuma missão com prazo nos próximos cinco dias.</p>', collapsed, upcoming.length),
   ].join('');
 }
 
 function randomPanel(state, today = day()) {
   const dailyMission = randomMission(today);
   const completed = state.missions.find(item => item.id === dailyMission.id && item.completedAt);
-  const mission = completed ?? dailyMission;
-  return `<section class="card random-card" aria-label="Missão aleatória">
+  const mission = completed ?? { ...dailyMission, pinned: state.pinnedRandomId === dailyMission.id };
+  return `<section class="card random-card mission-aura" style="--mission-accent:${auraTone(mission)}" aria-label="Missão aleatória">
     <p class="meta">Missão aleatória</p>
-    ${missionHeading(mission, mission.completedAt, completed ? editPencil('edit', mission.id) : '')}
+    ${missionHeading(mission, mission.completedAt, (completed ? editPencil('edit', mission.id) : '') + missionPin(mission))}
     ${completed ? '' : `<div class="row mission-actions"><button class="primary" data-action="complete-random" data-id="${mission.id}">✓ Concluir</button></div>`}
   </section>`;
 }
@@ -248,28 +330,30 @@ export function projectsView(state, selected = '', attribute = '', collapsed = n
     const tasks = state.missions.filter(item => item.projectId === project.id);
     const done = tasks.filter(item => item.completedAt).length;
     const pinned = pinnedProjectTasks(project, tasks);
+    const pinnedIds = new Set(pinned.map(task => task.id));
     const order = missionOrder(sort);
     const grouped = new Map();
     for (const task of tasks) {
       if (attribute && !task.attrs.includes(attribute)) continue;
-      const group = task.projectGroup || "";
+      const group = pinnedIds.has(task.id) ? null : task.projectGroup || '';
       if (!grouped.has(group)) grouped.set(group, []);
       grouped.get(group).push(task);
     }
-    const sections = [...grouped].sort(([a], [b]) => a.localeCompare(b, "pt-BR"));
+    const sections = [...grouped].filter(([key]) => key !== null).sort(([a], [b]) => a.localeCompare(b, 'pt-BR'));
+    if (grouped.has(null)) sections.unshift([null, grouped.get(null)]);
     return `<div class="page-title"><a class="project-back soft" href="#projects"><span aria-hidden="true">←</span> Todos os projetos</a><h1>${escape(project.name)}</h1></div>
-      <section class="card project-card">
+      <section class="card project-card mission-aura" style="--mission-accent:${auraTone(project)}">
         <div class="row"><strong>${done} de ${tasks.length} tarefas concluídas</strong><span class="xp">Bônus +${xp(project.xp)}</span></div>
         <progress aria-label="Progresso das tarefas" value="${done}" max="${tasks.length || 1}"></progress>
         ${nextActionMarkup(pinned, nextProjectTask(project, tasks))}
         ${project.description ? `<p class="description muted">${escape(project.description)}</p>` : ''}
-        <div class="tags">${project.attrs.map(key => tag(key, project.subcategories?.[key])).join('')}</div>
+        <div class="tags">${missionTags(project)}</div>
         ${project.due ? `<p class="meta">Prazo ${short.format(fromDay(project.due))}</p>` : ''}
         ${project.completedAt ? '<p class="muted">✓ Projeto concluído</p>' : ''}
         <div class="actions">
           ${project.completedAt ? '' : `<button class="primary" data-action="complete"
             data-id="${escape(project.id)}">Concluir projeto</button>`}
-          ${editPencil('edit', project.id, 'Editar projeto')}
+          <div class="completed-mission-buttons">${editPencil('edit', project.id, 'Editar projeto')}${missionPin(project)}</div>
         </div>
       </section>
       <div class="row section-title"><h2>Tarefas do projeto</h2>
@@ -281,13 +365,10 @@ export function projectsView(state, selected = '', attribute = '', collapsed = n
       ${sections.length ? sections.map(([group, groupTasks]) => {
         const key = 'project:' + JSON.stringify([project.id, group]);
         return `<details class="project-group" data-group="${escape(key)}"${collapsed.has(key) ? '' : ' open'}>
-        <summary>${group ? escape(group) : 'Sem grupo'}</summary>
+        <summary>${group === null ? 'Fixados' : group ? escape(group) : 'Sem grupo'}</summary>
         <div class="stack">
-        ${(order ? [...groupTasks].sort(order) : groupTasks).map(task => {
-          const fixed = pinned.some(item => item.id === task.id);
-          return missionCard(task, true, 1, `<button class="soft project-pin" data-action="pin-task" data-id="${escape(task.id)}"
-            aria-pressed="${fixed}">${fixed ? 'Desafixar' : 'Fixar'}</button>`);
-        }).join('')}${collapseGroupButton}</div></details>`;
+        ${(order ? [...groupTasks].sort(order) : groupTasks).map(task =>
+          missionCard({ ...task, pinned: pinnedIds.has(task.id) })).join('')}${collapseGroupButton}</div></details>`;
       }).join('') : '<p class="muted">Nenhuma tarefa encontrada.</p>'}`;
   }
   return `<div class="page-title row"><h1>Projetos</h1><button class="primary" data-action="new-project">＋ Novo projeto</button></div>
@@ -295,7 +376,7 @@ export function projectsView(state, selected = '', attribute = '', collapsed = n
       const tasks = state.missions.filter(task => task.projectId === item.id);
       const done = tasks.filter(task => task.completedAt).length;
       const pinned = pinnedProjectTasks(item, tasks);
-      return `<a class="card project-tile" href="#projects/${escape(encodeURIComponent(item.id))}">
+      return `<a class="card project-tile mission-aura" style="--mission-accent:${auraTone(item)}" href="#projects/${escape(encodeURIComponent(item.id))}">
         <div class="row"><span class="project-state">${item.completedAt ? 'Concluído' : 'Em andamento'}</span><span aria-hidden="true">›</span></div>
         <h2>${escape(item.name)}</h2>
         ${item.description ? `<p class="description muted">${escape(item.description)}</p>` : ''}
@@ -308,7 +389,7 @@ export function projectsView(state, selected = '', attribute = '', collapsed = n
 
 function dailyCard(item, completed, manage = true, linked = false) {
   const id = escape(item.id);
-  return `<article class="card mission">
+  return `<article class="card mission mission-aura" style="--mission-accent:${auraTone(item)}">
     ${missionHeading(item, completed ? new Date() : null, manage ? editPencil('edit-daily', item.id, 'Editar diária') : '',
       completed ? '' : `<div class="row mission-actions">${linked ? '<a href="#sleep">Registrar sono</a>' :
         `<button class="primary" data-action="complete-daily" data-id="${id}">✓ Concluir</button>`}</div>`)}
@@ -327,15 +408,24 @@ function dailiesPanel(state, collapsed, today, matches, order) {
     ${dailies.map(({ item, completedAt }) => dailyCard(item, completedAt, true, sleepSettings(state).dailyId === item.id)).join('')}${dailies.length ? collapseGroupButton : ''}</div></details>`;
 }
 
+const pinnedFirst = (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+
 function recurringOccurrences(state, today) {
-  return (state.recurringMissions ?? []).map(template => nextRecurringOccurrence(template, state.missions, today));
+  return (state.recurringMissions ?? []).map(template => {
+    const item = nextRecurringOccurrence(template, state.missions, today);
+    if (template.recurrence.pattern === 'daily' && !template.quantity) {
+      if (dailyCompleted(state, template.id, item.due)) item.completedAt = item.due + 'T12:00:00';
+      item.linkedSleep = sleepSettings(state).dailyId === template.id;
+    }
+    return item;
+  });
 }
 
 export function missions(state, mode = 'category', collapsed = new Set(), visibility = 'all', search = {}, sort = null) {
   const allTypes = mode.startsWith('all-');
   if (allTypes) mode = mode.slice(4);
   const order = missionOrder(sort);
-  const ordered = items => order ? [...items].sort(order) : items;
+  const ordered = items => [...items].sort((a, b) => pinnedFirst(a, b) || (order?.(a, b) ?? 0));
   const showOpen = visibility !== 'completed';
   const showCompleted = visibility !== 'open';
   const normalize = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
@@ -353,7 +443,7 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
   const pending = state.missions.filter(mission => !mission.completedAt &&
     (allTypes || (!mission.project && !mission.projectId)) && byName(mission))
     .map(mission => mission.project ? { ...mission, waitingForTasks: !projectReady(state.missions, mission.id) } : mission);
-  if (allTypes) pending.push(...dailyItems, ...recurring);
+  if (allTypes) pending.push(...dailyItems, ...recurring.filter(item => !item.completedAt));
   const upcoming = pending.filter(m => m.due && m.due >= today).sort((a, b) => a.due.localeCompare(b.due));
   const late = pending.filter(m => m.due && m.due < today).sort((a, b) => b.due.localeCompare(a.due));
   const noDeadline = pending.filter(m => !m.due);
@@ -364,7 +454,7 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
     ['late', 'Atrasadas', late],
     ['undated', 'Sem prazo', noDeadline],
   ];
-  const ordinary = completed.filter(item => byName(item) && !item.sleep && !item.id.startsWith('random:') &&
+  const ordinary = completed.filter(item => byName(item) && !item.sleep && !item.id.startsWith('random:') && (allTypes || !item.id.startsWith('goal:')) &&
     (allTypes || (!item.project && !item.projectId && !item.id.startsWith('daily:') && !item.id.startsWith('recurring:'))));
   const categoryItems = [
     ...(showOpen ? [...upcoming, ...late, ...noDeadline] : []),
@@ -375,7 +465,7 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
         [key, attr.name, categoryItems.filter(item => item.attrs.includes(key))])
     : [...(showOpen ? deadlineGroups : []), ...(showCompleted ? [['done', 'Concluídas', ordinary]] : [])];
   const filters = [
-    ['planned', 'Planejadas'], ['daily', 'Diárias'], ['recurring', 'Recorrentes'], ['all', 'Todas'],
+    ['planned', 'Planejadas'], ['recurring', 'Recorrentes'], ['all', 'Todas'],
   ];
   const completedGroup = (key, prefix) => showCompleted
     ? missionGroup(key, 'Concluídas', ordered(completed.filter(item => item.id.startsWith(prefix) && byName(item))), visibleGroups)
@@ -385,18 +475,19 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
       const items = recurring.filter(item => item.recurrence.pattern === pattern);
       return items.length ? missionGroup('recurring-' + pattern, label, ordered(items), visibleGroups) : '';
     }).filter(Boolean).join(divider) || '<p class="muted">Nenhuma recorrente encontrada.</p>' : '') +
-      completedGroup('done-recurring', 'recurring:'),
+      (showCompleted ? missionGroup('done-recurring', 'Concluídas', ordered(completed.filter(item =>
+        /^(recurring|daily|goal):/.test(item.id) && byName(item))), visibleGroups) : ''),
     daily: () => (showOpen ? dailiesPanel(state, visibleGroups, today, matches, order) : '') +
       completedGroup('done-daily', 'daily:'),
   };
   const options = [['open', 'Abertas'], ['completed', 'Feitas'], ['all', 'Todas']];
   const type = allTypes ? 'all' : mode === 'category' || mode === 'deadline' ? 'planned' : mode;
   const create = {
-    all: ['new', 'Nova missão'], planned: ['new', 'Nova missão'], daily: ['new-daily', 'Nova diária'],
+    all: ['new', 'Nova missão'], planned: ['new', 'Nova missão'],
     recurring: ['new-recurring', 'Nova recorrente'],
   }[type];
   return `<div class="page-title mission-page-title">
-    <div class="row mission-page-heading"><h1>Missões</h1></div>
+    <h1>Missões</h1>
     <div class="actions mission-page-actions">${(type === 'planned' || allTypes) ? '<button class="soft" data-action="quick">Registro</button>' : ''}
     ${create ? `<button class="primary" data-action="${create[0]}">＋ ${create[1]}</button>` : ''}</div></div>
     <div class="mission-toolbar">
@@ -410,6 +501,7 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
       </div>
       ${sortControls(sort)}
       </div>
+      <div class="mission-filter-row">
       ${(type === 'planned' || allTypes) ? `<div class="mission-sort" role="group" aria-label="Organizar planejadas">
         ${[['category', 'Por Categoria'], ['deadline', 'Por Prazo']].map(([key, label]) =>
           `<button class="pill" data-action="mission-view" data-id="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}
@@ -421,7 +513,9 @@ export function missions(state, mode = 'category', collapsed = new Set(), visibi
         <input id="mission-search" type="search" placeholder="Buscar pelo nome" aria-label="Buscar pelo nome"${search.open ? '' : ' inert'} value="${escape(search.query ?? '')}">
       </div>
       <button class="soft mission-examples-toggle" type="button" data-action="mission-examples" aria-label="Missões de exemplo" aria-expanded="false" aria-controls="mission-examples"><span aria-hidden="true">ⓘ</span><span class="mission-examples-label">Missões de exemplo</span></button></div>
+      </div>
     </div>
+    <div class="mission-results-divider" aria-hidden="true"><span>◇</span></div>
     <div id="mission-results">${Object.hasOwn(specialized, mode) ? specialized[mode]() :
       groups.filter(([, , items]) => !query || items.length)
         .map(([key, title, items]) => missionGroup(key, title, ordered(items), visibleGroups)).join(divider) ||
@@ -533,7 +627,7 @@ export function evolution(state, period, now = new Date()) {
 function missionHistoryRow(mission) {
   return `<li class="row"><div><strong>${escape(mission.name)}</strong><br><small class="muted">${full.format(new Date(mission.completedAt))}</small></div>
     <div class="actions profile-completed-actions"><span class="xp">+${xp(mission.xp)}</span>
-      ${mission.sleep ? editPencil('edit-sleep', mission.sleep.date, 'Editar registro de sono') : editPencil('edit', mission.id)}
+      ${mission.sleep ? editPencil('edit-sleep', mission.sleep.date, 'Editar registro de sono') : mission.id.startsWith('goal:') ? '' : editPencil('edit', mission.id)}
     </div></li>`;
 }
 
@@ -639,6 +733,7 @@ const journalWeekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long' });
 const journalDateShort = new Intl.DateTimeFormat('pt-BR', { month: 'short' });
 
 function recentJournal(state, marker, limit, badgesByDate) {
+  const journalEmotions = journalEmotionOptions(state);
   const markers = journalMarkerNames(state);
   const matching = Object.entries(state.journal ?? {})
     .filter(([, entry]) => !marker || entry.markers?.includes(marker))
@@ -659,7 +754,7 @@ function recentJournal(state, marker, limit, badgesByDate) {
         <div class="journal-entry-head"><time datetime="${date}" title="${fullDate.format(local)}">${label}</time>
         <span class="journal-weekday-label">- ${weekday[0].toUpperCase() + weekday.slice(1)}</span>
         ${entry.emotions.length ? '<span aria-hidden="true">-</span>' : ''}
-        ${entry.emotions.map(key => `<span class="journal-emotion" style="--tone:${journalEmotions[key].color}">${journalEmotions[key].label}</span>`).join('')}</div>
+        ${entry.emotions.map(key => `<span class="journal-emotion" style="--tone:${journalEmotions[key].color}">${escape(journalEmotions[key].label)}</span>`).join('')}</div>
         ${entry.markers?.length || badges ? `<div class="tags journal-entry-markers">${(entry.markers ?? []).map(name => `<span class="tag">${escape(name)}</span>`).join('')}${badges}</div>` : ''}
         ${entry.text ? `<p class="journal-entry-text">${escape(entry.text)}</p>` : ''}
       </li>`;
@@ -701,6 +796,7 @@ function journalBadgeColumn(badges, position) {
 }
 
 export function journalView(state, filter, now = new Date()) {
+  const journalEmotions = journalEmotionOptions(state);
   const { month, category, subcategory, showXp = false, showLegend = false, showPhotos = false, showPending = false, showDone = true, showRecords = true, showEmotions = true, customize = false, emotion = '', marker = '', recentLimit = 7, badgeFilter = '' } = filter;
   const highlight = showEmotions && showLegend && !showPhotos && Object.hasOwn(journalEmotions, emotion) && !journalEmotions[emotion].retired ? emotion : "";
   const first = fromDay(month + '-01');
@@ -771,7 +867,7 @@ export function journalView(state, filter, now = new Date()) {
       </div>
       ${showLegend && !showPhotos ? `<div class="tags journal-legend" aria-label="Cores das emoções">${Object.entries(journalEmotions).filter(([, item]) => !item.retired).map(([key, { label, color }]) =>
         `<button class="soft journal-emotion" type="button" data-action="journal-emotion" data-id="${key}" aria-pressed="${highlight === key}" style="--tone:${color}">
-          <span class="emotion-swatch" aria-hidden="true"></span>${label}
+          <span class="emotion-swatch" aria-hidden="true"></span>${escape(label)}
         </button>`).join('')}</div>` : ''}
       ${showPhotos ? journalPhotos(state, month) : `<div class="journal-grid"${overflowRows ? ` style="--badge-overflow:${overflowRows * 15}px"` : ''}>
         ${weekdays.map(label => `<span class="journal-weekday">${label}</span>`).join('')}

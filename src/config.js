@@ -1,5 +1,5 @@
 export const attributes = {
-  intelligence: { name: 'Inteligência', icon: '◇', color: '#88adff', description: 'Conhecimentos gerais, história, ciência, política, carreira, mestrado e habilidades técnicas.' },
+  intelligence: { name: 'Inteligência', icon: '◇', color: '#65dbe8', description: 'Conhecimentos gerais, história, ciência, política, carreira, mestrado e habilidades técnicas.' },
   strength: { name: 'Força', icon: '⚔', color: '#ff909b', description: 'Academia, corrida, esportes e saúde física.' },
   charisma: { name: 'Carisma', icon: '✦', color: '#ff983e', description: 'Comunicação, habilidades sociais e oratória.' },
   creativity: { name: 'Criatividade', icon: '✺', color: '#c3a3ff', description: 'Jogos, música, arte e projetos pessoais.' },
@@ -140,16 +140,19 @@ export const randomMissions = [
 
 export const journalEmotions = {
   happy: { label: 'Alegria', color: '#F5CB62' },
+  excited: { label: 'Empolgação', color: '#FFAA59' },
   calm: { label: 'Tranquilidade', color: '#A7C98A' },
-  excited: { label: 'Animação', color: '#ffa866', retired: true },
-  proud: { label: 'Orgulho', color: '#c2a2ff', retired: true },
+  inspired: { label: 'Inspirado', color: '#51D4C8' },
+  longing: { label: 'Saudade', color: '#DB89AF' },
   sad: { label: 'Tristeza', color: '#4D8FFF' },
   anxious: { label: 'Ansiedade', color: '#B197ED' },
   frustrated: { label: 'Frustração', color: '#E99A62' },
-  tired: { label: 'Cansaço', color: '#9DADC5' },
-  indifferent: { label: 'Indiferença', color: '#a6a79c', retired: true },
   angry: { label: 'Raiva', color: '#F07373' },
+  tired: { label: 'Cansaço', color: '#9DADC5' },
+  hopeful: { label: 'Esperança', color: '#7BD6A4' },
+  indifferent: { label: 'Indiferente', color: '#A6A79C' },
   confused: { label: 'Confusão', color: '#A0A0A0' },
+  proud: { label: 'Orgulho', color: '#C2A2FF', retired: true },
 };
 
 const extraPersonalIcons = {

@@ -18,14 +18,17 @@
     <button id="settings-button" class="soft settings-icon" type="button" aria-label="Configurações" title="Configurações">⚙</button></div>
   </header>
   <main class="shell" id="screen" tabindex="-1"></main>
-  <nav aria-label="Telas principais"><div class="nav-inner">
-    <a href="#status"><span aria-hidden="true">◇</span>Perfil</a>
+  <nav class="bottom-nav" aria-label="Telas principais"><div class="nav-inner">
     <a href="#missions"><span aria-hidden="true">☷</span>Missões</a>
-    <a href="#projects"><span aria-hidden="true">▣</span>Projetos</a>
+    <button class="organize-toggle" type="button" popovertarget="organize-panel"><span aria-hidden="true">▣</span>Organizar</button>
+    <a href="#status" class="nav-profile"><span class="profile-medallion" aria-hidden="true">◇</span>Perfil</a>
     <a href="#sleep"><span aria-hidden="true">☾</span>Sono</a>
     <a href="#journal"><span aria-hidden="true">▤</span>Diário</a>
-    <a href="#lists"><span aria-hidden="true">☰</span>Lista</a>
   </div></nav>
+  <div id="organize-panel" class="organize-panel" popover aria-label="Organizar">
+    <a href="#projects"><span aria-hidden="true">▣</span>Projetos</a>
+    <a href="#lists"><span aria-hidden="true">☰</span>Lista</a>
+  </div>
   <dialog id="notebook-editor" aria-labelledby="notebook-editor-title">
     <div class="row dialog-heading"><h2 id="notebook-editor-title">Novo cartão</h2><button type="button" class="soft" data-close="notebook-editor" autofocus>Fechar</button></div>
     <form id="notebook-metadata">
@@ -104,6 +107,15 @@
       </div>
     </form>
   </dialog>
+  <dialog id="journal-options" aria-labelledby="journal-options-title">
+    <div class="row dialog-heading"><h2 id="journal-options-title"></h2><button class="soft" type="button" data-close="journal-options" autofocus>Fechar</button></div>
+    <form id="journal-options-form">
+      <label>Opção<select name="option"></select></label>
+      <label>Nome<input name="label" maxlength="40" required></label>
+      <label id="journal-option-color">Cor<input name="color" type="color" value="#9eafff"></label>
+      <div class="actions"><button class="primary" type="submit">Salvar</button><button class="soft danger" type="button" id="journal-option-delete">Excluir</button></div>
+    </form>
+  </dialog>
   <dialog id="journal-editor" aria-labelledby="journal-title">
     <div class="row journal-dialog-header dialog-heading">
       <h2 id="journal-title" tabindex="-1"></h2>
@@ -135,16 +147,17 @@
         <label class="soft journal-photo-picker" for="journal-photo-file"><span aria-hidden="true">＋</span> Escolher foto</label>
       </div>
       <button id="journal-remove-photo" type="button" class="soft" hidden>Remover foto</button>
-      <fieldset><legend>Como me senti <small>(até duas emoções)</small></legend>
+      <small class="muted" id="journal-photo-status" role="status"></small>
+      <fieldset><legend>Emoções <button class="journal-edit-options" type="button" id="manage-journal-emotions" aria-label="Editar emoções">✎</button> <small>(até duas)</small></legend>
         <div class="choices" id="journal-emotions"></div>
       </fieldset>
-      <fieldset><legend>Marcadores</legend>
+      <fieldset><legend>Marcadores <button class="journal-edit-options" type="button" id="manage-journal-markers" aria-label="Editar marcadores">✎</button></legend>
         <div class="choices" id="journal-marker-choices"></div>
         <label>Novos marcadores <small>(separe por vírgulas)</small>
           <input name="newMarkers" type="text" maxlength="300" placeholder="Academia, Jogar, Amigos">
         </label>
       </fieldset>
-      <div class="actions"><button class="primary">Salvar dia</button><button id="journal-cancel-edit" type="button" class="soft">Cancelar edição</button></div>
+      <div class="actions"><button class="primary" type="submit">Salvar dia</button><button id="journal-cancel-edit" type="button" class="soft">Cancelar edição</button></div>
     </form>
   </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
@@ -169,6 +182,12 @@
       </fieldset>
       <fieldset id="recurrence-fields" hidden><legend>Recorrência</legend>
         <label>Frequência <span class="required-mark" aria-hidden="true">*</span><select name="recurrencePattern"></select></label>
+        <label>Tipo de conclusão<select name="recurrenceMode"><option value="check">Concluir uma vez</option><option value="quantity">Registrar quantidade</option></select></label>
+        <div id="recurrence-quantity" class="form-grid" hidden>
+          <label>Unidade<select name="recurrenceUnit"><option value="count">Vezes</option><option value="time">Horas</option></select></label>
+          <label>Objetivo<input name="recurrenceTarget" type="number" min="1" step="1" value="1"></label>
+        </div>
+        <p class="muted" id="recurrence-period-help"></p>
         <label id="recurrence-start">Data inicial <span class="required-mark" aria-hidden="true">*</span><input name="recurrenceStart" type="date"></label>
         <label id="recurrence-weekday">Dia da semana <span class="required-mark" aria-hidden="true">*</span><select name="recurrenceWeekday"></select></label>
         <label id="recurrence-first-week" hidden>Início da recorrência<select name="recurrenceFirstWeek"><option value="next">Semana A · Próximo dia escolhido</option><option value="following">Semana B · Uma semana depois</option></select></label>

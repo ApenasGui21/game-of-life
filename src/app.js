@@ -1,5 +1,5 @@
-import { attributes, missionXpOptions, journalEmotions, journalBadgeIcons, listIcons } from './config.js';
-import { complete, day, fromDay, shift, journalActivity, journalBadgesByDay, visibleJournalBadges, validJournalBadge, journalMarkerNames, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, projectReady, pinnedProjectTasks, setListItemDone, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, progress, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
+import { attributes, missionXpOptions, journalBadgeIcons, listIcons } from './config.js';
+import { goalRewardId, goalProgress, dailyCompleted, quantitativeGoal, unifyRecurring, adjustGoalProgress, complete, day, fromDay, shift, journalActivity, journalBadgesByDay, visibleJournalBadges, validJournalBadge, journalMarkerNames, journalEmotionOptions, changeJournalEmotion, changeJournalMarker, saveJournalEntry, dailyEntryId, deleteMission, fixedMissions, fixedTimestamp, recordDaily, recurrenceLabels, validateRecurrence, recordRecurring, projectReady, setListItemDone, recordFixed, recordRandom, recordSleep, randomMission, parseBackup, progressPath, progress, reopen, summarize, missionHistoryKey, trackName, unlockedTitles, setMiniMission, subcategoryNames, updateSubcategory } from './model.js';
 import { load, loadStatusXp, saveStatusXp, update, watch } from './storage.js';
 import { readPhoto, putPhoto, removePhoto, compressPhoto, encodePhoto, decodePhoto } from './photos.js';
 import { status, missions, plannedJournalActivities, evolution, fixedList, escape, sleepView, journalView, journalInlineBadges, projectsView, profileHeading, listsView, listItemMarkup, notebookCover } from './view.js';
@@ -68,7 +68,10 @@ function render() {
   const version = ++statusRender;
   const scroll = screen.querySelector('.journal-carousel')?.scrollLeft ?? 0;
   for (const img of screen.querySelectorAll('[data-photo-id][src]')) URL.revokeObjectURL(img.src);
-  for (const link of document.querySelectorAll('.nav-inner a')) {
+  const organizeToggle = $('.organize-toggle');
+  if (view === 'projects' || view === 'lists') organizeToggle.setAttribute('aria-current', 'page');
+  else organizeToggle.removeAttribute('aria-current');
+  for (const link of document.querySelectorAll('.nav-inner a, .organize-panel a')) {
     if (link.hash === '#' + view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
@@ -105,7 +108,7 @@ function render() {
   }
 }
 function refresh() {
-  try { state = load(); } catch { state = undefined; }
+  try { state = unifyRecurring(load()); } catch { state = undefined; }
   render();
 }
 function notify(message) {
@@ -129,14 +132,50 @@ async function perform(action) {
   finally { busy = false; }
 }
 async function save(transform, { completion = false } = {}) {
-  const result = await update(transform);
+  const result = await update(current => transform(unifyRecurring(current)));
   state = result.next;
   if (!completion || currentView() !== 'status') render();
   return result;
 }
 
-$('#attribute-choices').innerHTML = Object.entries(attributes).map(([key, attr]) =>
-  `<label class="choice" style="--tone:${attr.color}"><input type="checkbox" name="attrs" value="${key}"><span>${attr.icon} ${attr.name}</span></label>`).join('');
+function mountAttributePicker(container, compact = false) {
+  let order = [];
+  container.innerHTML = Object.entries(attributes).map(([key, { icon, name, color }]) =>
+    `<label class="choice" style="--tone:${color}">
+      <input type="checkbox" name="attrs" value="${key}" aria-label="${name}">
+      <span aria-hidden="true">${icon}${compact ? '' : ' ' + name}</span>
+      <small class="attribute-order" hidden></small>
+    </label>`).join('');
+  const inputs = [...container.querySelectorAll('input')];
+  function renderOrder() {
+    for (const input of inputs) {
+      const index = order.indexOf(input.value);
+      const badge = input.closest('label').querySelector('.attribute-order');
+      input.checked = index >= 0;
+      badge.hidden = index < 0;
+      badge.textContent = index < 0 ? '' : String(index + 1);
+      input.setAttribute('aria-label', attributes[input.value].name +
+        (index < 0 ? '' : index === 0 ? ', atributo principal' : ', atributo ' + (index + 1)));
+    }
+  }
+  container.addEventListener('change', event => {
+    const input = event.target;
+    if (!inputs.includes(input)) return;
+    if (input.checked) order.push(input.value);
+    else order = order.filter(key => key !== input.value);
+    renderOrder();
+  });
+  return {
+    set(values, disabled = false) {
+      order = [...new Set(values)].filter(key => Object.hasOwn(attributes, key));
+      for (const input of inputs) input.disabled = disabled;
+      renderOrder();
+    },
+    values() { return [...order]; },
+  };
+}
+
+const missionAttributePicker = mountAttributePicker($('#attribute-choices'));
 quickCategory.innerHTML = Object.entries(attributes).map(([key, attr]) =>
   `<option value="${key}">${attr.name}</option>`).join('');
 function showFixedList() {
@@ -228,8 +267,23 @@ const weekdays = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Q
 form.elements.recurrenceWeekday.innerHTML = weekdays.map((name, index) =>
   `<option value="${index}">${name}</option>`).join('');
 function syncRecurrenceFields() {
-  const usesWeekday = ['weekly', 'fortnight'].includes(recurrencePattern.value);
-  const monthly = !$('#recurrence-fields').hidden && recurrencePattern.value === 'monthly';
+  const isRecurring = !$('#recurrence-fields').hidden;
+  const quantity = isRecurring && form.elements.recurrenceMode.value === 'quantity';
+  const time = form.elements.recurrenceUnit.value === 'time';
+  $('#recurrence-quantity').hidden = !quantity;
+  form.elements.recurrenceTarget.disabled = !quantity;
+  form.elements.recurrenceTarget.min = time ? String(1 / 60) : '1';
+  form.elements.recurrenceTarget.step = time ? 'any' : '1';
+  form.elements.recurrenceTarget.required = quantity;
+  if (isRecurring) $('#mini-missions-field').hidden = quantity;
+  const pattern = recurrencePattern.value;
+  $('#recurrence-period-help').textContent = !quantity ? '' : ({
+    daily: 'A contagem recomeça todos os dias.',
+    weekly: 'A contagem recomeça toda segunda-feira.',
+    fortnight: 'A contagem recomeça a cada duas semanas.',
+  })[pattern] ?? 'A contagem recomeça no primeiro dia de cada mês.';
+  const usesWeekday = recurrencePattern.value === 'fortnight' || (!quantity && recurrencePattern.value === 'weekly');
+  const monthly = !$('#recurrence-fields').hidden && recurrencePattern.value === 'monthly' && !quantity;
   $('#recurrence-start').hidden = !monthly;
   form.elements.recurrenceStart.required = monthly;
   $('#recurrence-first-week').hidden = recurrencePattern.value !== 'fortnight';
@@ -237,6 +291,8 @@ function syncRecurrenceFields() {
   form.elements.recurrenceWeekday.required = !$('#recurrence-fields').hidden && usesWeekday;
 }
 recurrencePattern.addEventListener('change', syncRecurrenceFields);
+form.elements.recurrenceMode.addEventListener('change', syncRecurrenceFields);
+form.elements.recurrenceUnit.addEventListener('change', syncRecurrenceFields);
 
 function syncRecordDate() {
   const dated = editorMode === 'fixed' || form.dataset.completed === 'true' || (!$('#complete-on-create-field').hidden && form.elements.completeOnCreate.checked);
@@ -315,6 +371,9 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   recurrencePattern.required = recurring;
   form.elements.recurrenceStart.value = mission?.recurrence?.start ?? day();
   recurrencePattern.value = mission?.recurrence?.pattern ?? 'weekly';
+  form.elements.recurrenceMode.value = mission?.quantity ? 'quantity' : 'check';
+  form.elements.recurrenceUnit.value = mission?.quantity?.unit ?? 'count';
+  form.elements.recurrenceTarget.value = (mission?.quantity?.target ?? 1) / (mission?.quantity?.unit === 'time' ? 60 : 1);
   form.elements.recurrenceWeekday.value = String(mission?.recurrence?.weekday ?? new Date().getDay());
   syncRecurrenceFields();
   $('#complete-on-create-field').hidden = mode !== 'mission' || Boolean(mission);
@@ -339,11 +398,8 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
   form.elements.name.value = mission?.name || listSource?.name || '';
   form.elements.description.value = mission?.description || '';
   form.elements.due.value = mission?.completedAt ? '' : mission?.due || '';
-  const lockAttributes = Boolean(mission?.completedAt);
-  for (const input of form.querySelectorAll('[name="attrs"]')) {
-    input.checked = Boolean((mission?.attrs ?? parent?.attrs)?.includes(input.value) || input.value === fixedCategory);
-    input.disabled = lockAttributes;
-  }
+  const selectedAttrs = mission?.attrs ?? parent?.attrs ?? [];
+  missionAttributePicker.set(fixedCategory ? [...selectedAttrs, fixedCategory] : selectedAttrs, Boolean(mission?.completedAt));
   setupSubcategoryFields(mission, parent);
   editor.showModal();
 
@@ -352,7 +408,7 @@ function openEditor(mission, { mode = 'mission', fixedCategory, parent, recordNo
 form.addEventListener('submit', event => {
   event.preventDefault();
   const name = form.elements.name.value.trim();
-  const attrs = [...form.querySelectorAll('[name="attrs"]:checked')].map(input => input.value);
+  const attrs = missionAttributePicker.values();
   if (!name || !attrs.length) {
     $('#form-error').textContent = !name ? 'Escreva o nome.' : 'Escolha pelo menos um atributo.';
     return;
@@ -378,10 +434,18 @@ form.addEventListener('submit', event => {
   const xp = Number(form.elements.missionXp.value);
   const draft = { ...details, difficulty, attrs, xp };
   const pattern = recurrencePattern.value;
-  const weekday = Number(form.elements.recurrenceWeekday.value);
+  const quantitative = mode === 'recurring' && form.elements.recurrenceMode.value === 'quantity';
+  const unit = form.elements.recurrenceUnit.value;
+  const amount = Number(form.elements.recurrenceTarget.value);
+  const target = unit === 'time' ? Math.round(amount * 60) : amount;
+  if (quantitative && (!Number.isSafeInteger(target) || target < 1)) {
+    $('#form-error').textContent = 'Informe um objetivo válido.';
+    return;
+  }
+  const weekday = quantitative && pattern === 'weekly' ? 1 : Number(form.elements.recurrenceWeekday.value);
   const following = pattern === 'fortnight' && form.elements.recurrenceFirstWeek.value === 'following';
   const now = new Date();
-  const rule = mode === 'recurring' ? { pattern, weekday, start: pattern === 'monthly'
+  const rule = mode === 'recurring' ? { pattern, weekday, start: pattern === 'monthly' && !quantitative
     ? form.elements.recurrenceStart.value : day(following ? shift(now, 7) : now) } : null;
   if (mode === 'fixed') {
     const date = form.elements.recordDay.value;
@@ -404,7 +468,10 @@ form.addEventListener('submit', event => {
         const template = { id: id ?? crypto.randomUUID(), name, description, subcategories, difficulty, attrs, xp,
           ...(rule ? { recurrence: validateRecurrence(original?.recurrence.pattern === pattern &&
             (original.recurrence.weekday === undefined || original.recurrence.weekday === weekday) &&
-            pattern !== 'monthly' && !following ? original.recurrence : rule) } : {}),
+            (pattern !== 'monthly' || quantitative) && !following ? original.recurrence : rule) } : {}),
+          ...(original?.pinned ? { pinned: true } : {}),
+          ...(quantitative ? { quantity: { target, unit, history: original?.quantity?.history ?? original?.archivedQuantity?.history ?? {} } }
+            : original?.quantity || original?.archivedQuantity ? { archivedQuantity: original.quantity ?? original.archivedQuantity } : {}),
           ...(rule && miniMissions?.length ? { miniMissions: miniMissions.map(item => ({ ...item, done: false })) } : {}),
           ...(rule && original?.miniProgress && miniMissions?.length ? { miniProgress: { ...original.miniProgress,
             checked: original.miniProgress.checked.filter(id => miniMissions.some(item => item.id === id)) } } : {}) };
@@ -584,16 +651,53 @@ function showPhotoPreview(blob) {
   if (blob) photoPreview.src = URL.createObjectURL(blob);
 }
 
-photoInput.addEventListener('change', () => {
-  const file = photoInput.files[0];
-  if (!file) return;
-  photoPreviewVersion++;
-  showPhotoPreview(file);
-  removePhotoButton.hidden = false;
+let journalPhotoSaving = false;
+const journalPhotoStatus = $('#journal-photo-status');
+const journalSaveButton = journalForm.querySelector('button[type="submit"]');
+
+photoInput.addEventListener('change', async () => {
+  const [file] = photoInput.files;
+  photoInput.value = '';
+  if (!file || journalPhotoSaving) return;
+  const date = journalDate;
+  const photoId = crypto.randomUUID();
+  journalPhotoSaving = true;
+  photoInput.disabled = removePhotoButton.disabled = journalSaveButton.disabled = true;
+  journalPhotoStatus.textContent = 'Salvando foto…';
+  try {
+    const blob = await compressPhoto(file);
+    await putPhoto(photoId, blob);
+    let result;
+    try {
+      result = await save(current => {
+        const entry = current.journal?.[date] ?? { text: '', emotions: [] };
+        return saveJournalEntry(current, date, { ...entry, photoId });
+      });
+    } catch (error) {
+      await removePhoto(photoId).catch(() => {});
+      throw error;
+    }
+    const replaced = result.previous.journal?.[date]?.photoId;
+    if (replaced) await removePhoto(replaced).catch(() => {});
+    if (journalEditor.open && journalDate === date) {
+      photoPreviewVersion++;
+      journalPhotoRemoved = false;
+      showPhotoPreview(blob);
+      removePhotoButton.hidden = false;
+      journalPhotoStatus.textContent = 'Foto salva';
+      if (journalForm.hidden) openJournalDay(date);
+    }
+  } catch (error) {
+    if (journalDate === date) journalPhotoStatus.textContent = error.message || 'Não foi possível salvar a foto.';
+  } finally {
+    journalPhotoSaving = false;
+    photoInput.disabled = removePhotoButton.disabled = journalSaveButton.disabled = false;
+  }
 });
 
 removePhotoButton.addEventListener('click', () => {
   journalPhotoRemoved = true;
+  journalPhotoStatus.textContent = '';
   photoPreviewVersion++;
   photoInput.value = '';
   showPhotoPreview();
@@ -644,6 +748,7 @@ function openJournalDay(date) {
   const previewVersion = ++photoPreviewVersion;
   photoInput.value = '';
   journalPhotoRemoved = false;
+  journalPhotoStatus.textContent = '';
   showPhotoPreview();
   removePhotoButton.hidden = !entry?.photoId;
   if (entry?.photoId) {
@@ -655,8 +760,8 @@ function openJournalDay(date) {
   const badges = journalBadgesByDay(state.missions, visibleJournalBadges(state, journalFilter.badgeFilter), date.slice(0, 7), state.journal).get(date);
   summaryTags.innerHTML = [
     ...(entry?.emotions ?? []).map(key => {
-      const { label, color } = journalEmotions[key];
-      return `<span class="journal-emotion" style="--tone:${color}">${label}</span>`;
+      const { label, color } = journalEmotionOptions(state)[key];
+      return `<span class="journal-emotion" style="--tone:${color}">${escape(label)}</span>`;
     }),
     ...(entry?.markers ?? []).map(name => `<span class="journal-marker">${escape(name)}</span>`),
     journalInlineBadges(badges),
@@ -694,50 +799,153 @@ function openJournalDay(date) {
   $('#journal-title').focus({ preventScroll: true });
 }
 
+function selectedJournalMarkers() {
+  return [...journalForm.querySelectorAll('[name="marker"]:checked')].map(input => input.value);
+}
+
+function renderJournalChoices(markers) {
+  $('#journal-marker-choices').innerHTML = journalMarkerNames(state).map(name =>
+    `<label class="choice"><input type="checkbox" name="marker" value="${escape(name)}"${markers.includes(name) ? ' checked' : ''}><span>${escape(name)}</span></label>`).join('');
+  journalChoices.innerHTML = Object.entries(journalEmotionOptions(state))
+    .filter(([key, emotion]) => !emotion.retired || journalEmotionOrder.includes(key))
+    .map(([key, emotion]) => `<label class="choice" style="--tone:${emotion.color}">
+      <input type="checkbox" name="emotion" value="${escape(key)}"><span>${escape(emotion.label)}</span><small class="journal-emotion-order" id="emotion-order-${escape(key)}" hidden></small>
+    </label>`).join('');
+  updateJournalEmotionChoices();
+}
+
+const journalOptions = $('#journal-options');
+const journalOptionForm = $('#journal-options-form');
+const journalOptionFields = journalOptionForm.elements;
+let editingEmotions = true;
+
+function syncJournalOption() {
+  const value = journalOptionFields.option.value.slice(1);
+  const emotion = editingEmotions ? journalEmotionOptions(state)[value] : null;
+  journalOptionFields.label.value = emotion?.label ?? value;
+  journalOptionFields.color.value = emotion?.color ?? '#9eafff';
+  $('#journal-option-color').hidden = !editingEmotions;
+  $('#journal-option-delete').hidden = !value;
+}
+
+function showJournalOptions(emotions) {
+  editingEmotions = emotions;
+  $('#journal-options-title').textContent = emotions ? 'Editar emoções' : 'Editar marcadores';
+  const entries = emotions ? Object.entries(journalEmotionOptions(state))
+    .filter(([key, item]) => !item.retired || Object.values(state.journal ?? {}).some(entry => entry.emotions.includes(key)))
+    .map(([key, item]) => [key, item.label]) : journalMarkerNames(state).map(name => [name, name]);
+  journalOptionFields.option.replaceChildren(new Option(emotions ? '＋ Nova emoção' : '＋ Novo marcador', ''),
+    ...entries.map(([key, label]) => new Option(label, ':' + key)));
+  syncJournalOption();
+  journalOptions.showModal();
+}
+$('#manage-journal-emotions').addEventListener('click', () => showJournalOptions(true));
+$('#manage-journal-markers').addEventListener('click', () => showJournalOptions(false));
+journalOptionFields.option.addEventListener('change', syncJournalOption);
+
+journalOptionForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const previous = journalOptionFields.option.value.slice(1);
+  const label = journalOptionFields.label.value.trim();
+  if (!label) return notify('Informe um nome.');
+  const color = journalOptionFields.color.value;
+  const markers = selectedJournalMarkers();
+  const emotions = editingEmotions;
+  const key = emotions ? previous || 'custom-' + crypto.randomUUID() : previous;
+  void perform(async () => {
+    await save(current => emotions ? changeJournalEmotion(current, key, { label, color })
+      : changeJournalMarker(current, previous, label));
+    if (!emotions && previous && journalFilter.marker === previous) {
+      journalFilter.marker = label;
+      render();
+    }
+    renderJournalChoices(emotions ? markers : markers.map(name => name === previous ? label : name));
+    journalOptions.close();
+  });
+});
+
+$('#journal-option-delete').addEventListener('click', () => {
+  const key = journalOptionFields.option.value.slice(1);
+  if (!key) return;
+  const emotions = editingEmotions;
+  const label = emotions ? journalEmotionOptions(state)[key].label : key;
+  const count = Object.values(state.journal ?? {}).filter(entry =>
+    (emotions ? entry.emotions : entry.markers ?? []).includes(key)).length;
+  const linked = !emotions && (state.journalBadges ?? []).some(badge => badge.marker === key);
+  const type = emotions ? 'emoção' : 'marcador';
+  chooseConfirmation('Excluir ' + label + '?',
+    (count ? `Você perderá o registro desse ${emotions ? 'sentimento' : 'marcador'} em ${count} dia(s). O restante do diário será preservado.`
+      : `Deseja excluir ${emotions ? 'esta' : 'este'} ${type}?`) +
+      (linked ? ' Os broches vinculados a esse marcador também serão excluídos.' : ''), async () => {
+    const markers = selectedJournalMarkers();
+    await save(current => emotions ? changeJournalEmotion(current, key) : changeJournalMarker(current, key, ''));
+    if (emotions) journalEmotionOrder = journalEmotionOrder.filter(id => id !== key);
+    if (!emotions && journalFilter.marker === key) {
+      journalFilter.marker = '';
+      render();
+    }
+    renderJournalChoices(emotions ? markers : markers.filter(name => name !== key));
+    journalOptions.close();
+  });
+});
+
 journalEdit.addEventListener('click', () => {
   const entry = state.journal?.[journalDate];
   journalForm.elements.note.value = entry?.text ?? '';
   journalForm.elements.newMarkers.value = '';
-  $('#journal-marker-choices').innerHTML = journalMarkerNames(state).map(name =>
-    `<label class="choice"><input type="checkbox" name="marker" value="${escape(name)}"${entry?.markers?.includes(name) ? ' checked' : ''}><span>${escape(name)}</span></label>`).join('');
-  const selectedEmotions = entry?.emotions ?? [];
-  journalEmotionOrder = [...selectedEmotions];
-  journalChoices.innerHTML = Object.entries(journalEmotions)
-    .filter(([key, emotion]) => !emotion.retired || selectedEmotions.includes(key))
-    .map(([key, emotion]) => `<label class="choice" style="--tone:${emotion.color}">
-      <input type="checkbox" name="emotion" value="${key}"${selectedEmotions.includes(key) ? ' checked' : ''}><span>${emotion.label}</span><small class="journal-emotion-order" id="emotion-order-${key}" hidden></small>
-    </label>`).join('');
-  updateJournalEmotionChoices();
+  journalEmotionOrder = [...(entry?.emotions ?? [])];
+  renderJournalChoices(entry?.markers ?? []);
   journalSummary.hidden = true;
   journalEdit.hidden = true;
   journalForm.hidden = false;
   $('#journal-title').focus({ preventScroll: true });
 });
 
-$('#journal-cancel-edit').addEventListener('click', () => openJournalDay(journalDate));
+function journalEditDraft() {
+  const data = new FormData(journalForm);
+  const markers = [...data.getAll('marker'), ...data.get('newMarkers').split(',').map(item => item.trim()).filter(Boolean)];
+  return { text: data.get('note').trim(), emotions: [...journalEmotionOrder], markers };
+}
+
+function journalHasUnsavedChanges() {
+  if (!journalEditor.open || journalForm.hidden) return false;
+  const draft = journalEditDraft();
+  const saved = state.journal?.[journalDate];
+  const markerKeys = names => JSON.stringify([...new Set(names.map(name => name.toLocaleLowerCase('pt-BR')))].sort());
+  return journalPhotoRemoved || draft.text !== (saved?.text ?? '') ||
+    draft.emotions.join(',') !== (saved?.emotions ?? []).join(',') ||
+    markerKeys(draft.markers) !== markerKeys(saved?.markers ?? []);
+}
+
+function leaveJournalEdit(action) {
+  if (journalHasUnsavedChanges()) {
+    chooseConfirmation('Descartar alterações?', 'Há alterações no diário que ainda não foram salvas. Confirme para sair da edição.', action);
+  } else action();
+}
+
+$('#journal-cancel-edit').addEventListener('click', () => leaveJournalEdit(() => openJournalDay(journalDate)));
+journalEditor.addEventListener('cancel', event => {
+  event.preventDefault();
+  leaveJournalEdit(() => journalEditor.close());
+});
+window.addEventListener('beforeunload', event => {
+  if (!journalHasUnsavedChanges() && !journalPhotoSaving) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 journalForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (journalPhotoSaving) return;
   const date = journalDate;
-  const data = new FormData(journalForm);
-  const markers = [...data.getAll('marker'), ...data.get('newMarkers').split(',').map(item => item.trim()).filter(Boolean)];
-  const entry = { text: data.get('note'), emotions: [...journalEmotionOrder], markers };
+  const entry = journalEditDraft();
+  const remove = journalPhotoRemoved;
   void perform(async () => {
-    const file = photoInput.files[0];
-    const remove = journalPhotoRemoved;
-    const photoId = file ? crypto.randomUUID() : undefined;
-    if (file) await putPhoto(photoId, await compressPhoto(file));
-    let replaced;
-    try {
-      await save(current => {
-        const previous = current.journal?.[date]?.photoId;
-        if (file || remove) replaced = previous;
-        return saveJournalEntry(current, date, { ...entry, photoId: file || remove ? photoId : previous });
-      });
-    } catch (error) {
-      if (photoId) await removePhoto(photoId).catch(() => {});
-      throw error;
-    }
+    const result = await save(current => {
+      const photoId = remove ? undefined : current.journal?.[date]?.photoId;
+      return saveJournalEntry(current, date, { ...entry, photoId });
+    });
+    const replaced = remove && result.previous.journal?.[date]?.photoId;
     if (replaced) await removePhoto(replaced).catch(() => {});
     openJournalDay(date);
     notify('Diário salvo');
@@ -1290,6 +1498,52 @@ notebookPage.addEventListener('close', () => {
 notebookWriting.addEventListener('submit', saveNotebookPage);
 notebookPage.addEventListener('cancel', saveNotebookPage);
 
+screen.addEventListener('submit', event => {
+  const form = event.target;
+  if (!form.matches('.goal-progress-form')) return;
+  event.preventDefault();
+  const typed = form.elements.amount.value.trim();
+  const isTime = form.dataset.amountUnit === 'time';
+  const numberPattern = isTime ? /^(?:\d+(?:[,.]\d+)?|[,.]\d+)$/ : /^\d+$/;
+  const numeric = numberPattern.test(typed) ? Number(typed.replace(',', '.')) : NaN;
+  const amount = isTime ? Math.round(numeric * 60) : numeric;
+  const direction = event.submitter?.value === 'subtract' ? -1 : 1;
+  const { goalId, goalWindow } = form.dataset;
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    notify(isTime ? 'Digite uma quantidade válida de horas, como 0,5.' : 'Digite uma quantidade inteira maior que zero.');
+    return;
+  }
+  void perform(async () => {
+    const now = new Date();
+    const result = await save(current => adjustGoalProgress(current, goalId, direction * amount, goalWindow, now), { completion: true });
+    const goal = quantitativeGoal(result.next.recurringMissions.find(item => item.id === goalId));
+    const id = goalRewardId(goal, now);
+    const awarded = result.next.missions.find(item => item.id === id);
+    if (awarded && !result.previous.missions.some(item => item.id === id)) {
+      await reward(awarded, result.previous, result.next);
+      notify('Objetivo atingido · +' + number.format(awarded.xp) + ' XP');
+    } else if (currentView() === 'status') render();
+  });
+});
+
+function setMissionSearchOpen(open) {
+  missionSearch.open = open;
+  const field = $('#mission-search');
+  const search = field.closest('.mission-search');
+  const toggle = search.querySelector('button');
+  search.classList.toggle('is-open', open);
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? 'Fechar busca' : 'Buscar missões');
+  field.inert = !open;
+  if (open) {
+    $('.mission-examples-toggle').setAttribute('aria-expanded', 'false');
+    field.focus();
+  } else if (missionSearch.query) {
+    field.value = missionSearch.query = '';
+    updateMissionResults();
+  }
+}
+
 function handleScreenClick(event) {
   const wheelOption = event.target.closest('[data-wheel-value]');
   if (wheelOption) {
@@ -1302,6 +1556,40 @@ function handleScreenClick(event) {
   const button = event.target.closest('[data-action]');
   if (!button || !state) return;
   const { action, id } = button.dataset;
+  if (action === 'pin-mission') {
+    void perform(() => save(current => {
+      const mission = current.missions.find(item => item.id === id);
+      if (mission?.completedAt) return current;
+      if (mission) {
+        const project = current.missions.find(item => item.project && item.id === mission.projectId);
+        const olderPins = project?.pinnedTaskIds ?? (project?.nextTaskId ? [project.nextTaskId] : []);
+        const pinned = mission.pinned || olderPins.includes(id);
+        return { ...current, missions: current.missions.map(item => {
+          if (item.id === id) return { ...item, pinned: !pinned };
+          if (item === project && olderPins.includes(id)) {
+            return { ...item, pinnedTaskIds: olderPins.filter(taskId => taskId !== id) };
+          }
+          return item;
+        }) };
+      }
+      if (id === randomMission().id) return { ...current, pinnedRandomId: current.pinnedRandomId === id ? '' : id };
+      return current;
+    }));
+    return;
+  }
+  if (action === 'pin-recurring') {
+    void perform(() => save(current => {
+      const item = current.recurringMissions?.find(series => series.id === id);
+      if (!item) return current;
+      const goal = item.quantity && quantitativeGoal(item);
+      const done = goal ? goalProgress(goal).value >= goal.target
+        : item.recurrence.pattern === 'daily' && dailyCompleted(current, id, day());
+      if (done) return current;
+      return { ...current, recurringMissions: current.recurringMissions.map(series =>
+        series.id === id ? { ...series, pinned: !series.pinned } : series) };
+    }));
+    return;
+  }
   if (action === 'notebook-edit' || action === 'notebook-open' || action === 'notebook-cover') {
     const book = findNotebook(id);
     if (action === 'notebook-edit') openNotebookEditor(book);
@@ -1366,21 +1654,17 @@ function handleScreenClick(event) {
   }
   if (action === 'mission-history' && mission?.completedAt) showMissionHistory(mission);
   if (action === 'mission-search') {
-    missionSearch.open = !missionSearch.open;
-    const field = $('#mission-search');
-    button.parentElement.classList.toggle('is-open', missionSearch.open);
-    button.setAttribute('aria-expanded', String(missionSearch.open));
-    button.setAttribute('aria-label', missionSearch.open ? 'Fechar busca' : 'Buscar missões');
-    field.inert = !missionSearch.open;
-    if (missionSearch.open) field.focus();
-    else {
-      field.value = missionSearch.query = '';
-      updateMissionResults();
-    }
+    setMissionSearchOpen(!missionSearch.open);
+    return;
   }
   if (action === 'mission-examples') {
-    if (button.getAttribute('aria-expanded') === 'true') $('#mission-examples').showModal();
-    else button.setAttribute('aria-expanded', 'true');
+    if (button.getAttribute('aria-expanded') === 'true') {
+      $('#mission-examples').showModal();
+    } else {
+      setMissionSearchOpen(false);
+      button.setAttribute('aria-expanded', 'true');
+    }
+    return;
   }
   if (action === 'project-filter') {
     projectFilters.set(location.hash, projectFilters.get(location.hash) === id ? '' : id);
@@ -1454,22 +1738,6 @@ function handleScreenClick(event) {
   if (action === 'new') openEditor();
   if (action === 'new-project') openEditor(null, { mode: 'project' });
   if (action === 'new-task' && mission?.project) openEditor(null, { mode: 'task', parent: mission });
-  if (action === 'pin-task' && mission?.projectId && !mission.completedAt) {
-    void perform(async () => {
-      await save(current => {
-        const task = current.missions.find(item => item.id === id && item.projectId && !item.completedAt);
-        if (!task) return current;
-        const project = current.missions.find(item => item.id === task.projectId && item.project && !item.completedAt);
-        if (!project) return current;
-        const ids = pinnedProjectTasks(project, current.missions.filter(item => item.projectId === project.id)).map(item => item.id);
-        const pinned = ids.includes(id);
-        if (!pinned && ids.length >= 3) throw new Error('Você pode fixar até 3 tarefas por projeto.');
-        const pinnedTaskIds = pinned ? ids.filter(item => item !== id) : [...ids, id];
-        return { ...current, missions: current.missions.map(item =>
-          item.id === project.id ? { ...item, pinnedTaskIds } : item) };
-      });
-    });
-  }
   if (action === 'new-recurring') openEditor(null, { mode: 'recurring' });
   const recurring = (state.recurringMissions ?? []).find(item => item.id === id);
   if (action === 'edit-recurring' && recurring) openEditor(recurring, { mode: 'recurring' });
@@ -1563,7 +1831,7 @@ $('#delete-edited-mission').addEventListener('click', () => {
     chooseConfirmation(label + '?', 'As futuras ocorrências serão removidas e o XP já ganho ficará salvo.', async () => {
       await save(current => ({
         ...current, [seriesKey]: (current[seriesKey] ?? []).filter(item => item.id !== id),
-        ...(mode === 'daily' && current.sleepSettings?.dailyId === id
+        ...(current.sleepSettings?.dailyId === id
           ? { sleepSettings: { ...current.sleepSettings, dailyId: '' } } : {}),
       }));
       editor.close();
@@ -1593,14 +1861,20 @@ for (const dialog of document.querySelectorAll('dialog:not(#level-dialog)')) {
   let startedOutside = false;
   dialog.addEventListener('pointerdown', event => { startedOutside = outside(event); });
   dialog.addEventListener('click', event => {
-    if (startedOutside && outside(event)) dialog.close();
+    if (startedOutside && outside(event)) {
+      if (dialog === journalEditor) leaveJournalEdit(() => dialog.close());
+      else dialog.close();
+    }
     startedOutside = false;
   });
 }
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-close]');
-  if (button) document.getElementById(button.dataset.close).close();
+  if (!button) return;
+  const dialog = document.getElementById(button.dataset.close);
+  if (dialog === journalEditor) leaveJournalEdit(() => dialog.close());
+  else dialog.close();
 });
 $('#confirm-action').addEventListener('click', () => {
   const action = confirmAction;
@@ -1874,7 +2148,7 @@ $('#backup-file').addEventListener('change', async event => {
   const importedPhotos = new Map();
   try {
     const data = JSON.parse(await file.text());
-    backup = parseBackup(JSON.stringify(data));
+    backup = unifyRecurring(parseBackup(JSON.stringify(data)));
     for (const entry of [...Object.values(backup.journal ?? {}), backup.profilePhoto, ...(backup.notebooks ?? []).map(book => book.cover)].filter(Boolean)) {
       if (!entry.photoId) continue;
       const blob = decodePhoto(Object.hasOwn(data.photos ?? {}, entry.photoId) ? data.photos[entry.photoId] : null);
@@ -1983,16 +2257,14 @@ $('#mission-examples-list').innerHTML = Object.entries(attributes).map(([key, {n
 const widgetDialog = $('#widget-entry');
 const widgetForm = $('#widget-entry-form');
 const widgetError = $('#widget-entry-error');
-$('#widget-attributes').innerHTML = Object.entries(attributes).map(([key, { icon, name, color }]) =>
-  `<label class="choice" style="--tone:${color}" title="${name}">
-    <input name="attrs" type="checkbox" value="${key}" aria-label="${name}"><span aria-hidden="true">${icon}</span>
-  </label>`).join('');
+const widgetAttributePicker = mountAttributePicker($('#widget-attributes'), true);
 
 function openWidgetEntry() {
   if (location.hash !== '#registrar-feita' || widgetDialog.open || !state) return;
   history.replaceState(null, '', '#status');
   render();
   widgetForm.reset();
+  widgetAttributePicker.set([]);
   const values = state.customMissionXp ?? missionXpOptions;
   widgetForm.elements.xp.replaceChildren(...values.map(value => new Option(value + ' XP', value)));
   if (values.includes(25)) widgetForm.elements.xp.value = '25';
@@ -2004,7 +2276,7 @@ widgetForm.addEventListener('submit', event => {
   event.preventDefault();
   const data = new FormData(widgetForm);
   const name = data.get('title').trim();
-  const attrs = data.getAll('attrs');
+  const attrs = widgetAttributePicker.values();
   if (!name || !attrs.length) {
     widgetError.textContent = !name ? 'Escreva o título.' : 'Escolha pelo menos uma categoria.';
     return;
@@ -2029,7 +2301,12 @@ document.querySelector('nav a[href="#journal"]').addEventListener('click', () =>
 document.querySelector('nav a[href="#status"]').addEventListener('click', () => {
   if (location.hash === '#status') render();
 });
+const organizePanel = $('#organize-panel');
+organizePanel.addEventListener('click', event => {
+  if (event.target.closest('a')) organizePanel.hidePopover();
+});
 window.addEventListener('hashchange', () => {
+  if (organizePanel.matches(':popover-open')) organizePanel.hidePopover();
   if (location.hash === '#registrar-feita') return openWidgetEntry();
   if (currentView() === 'missions') {
     missionVisibility = 'open';

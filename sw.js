@@ -1,9 +1,13 @@
 const prefix = 'gol:' + self.registration.scope + ':';
-const cacheName = prefix + 'v93';
+const cacheName = prefix + 'v117';
 const assets = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
   './icons/apple-touch.png', './src/app.js', './src/view.js', './src/model.js',
+  './fonts/geist-400-800.woff2',
+  './fonts/chakra-petch-400.woff2',
+  './fonts/chakra-petch-500.woff2',
+  './fonts/chakra-petch-700.woff2',
   './src/photos.js', './src/config.js', './src/storage.js', './src/titles.js',
 ];
 self.addEventListener('install', event => {

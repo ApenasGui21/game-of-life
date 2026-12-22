@@ -83,12 +83,14 @@ export function recordSleep(state, entry, now = new Date()) {
   const xp = Math.max(0, sleepXp(minutes) - (existing?.xp ?? 0));
   const timestamp = prior?.completedAt ?? fixedTimestamp(date, now);
   const mission = {
+    ...(prior?.pinned ? { pinned: true } : {}),
     id: 'sleep:' + date, name: 'Registro de sono', description: '',
     difficulty: 'trivial', xp, attrs: ['vitality'], due: '',
     quick: true, createdAt: timestamp, completedAt: timestamp,
     sleep: { date, minutes, mood, dailyId: linkedId },
   };
-  return { ...state, missions: [...state.missions.filter(item => item.id !== mission.id), mission] };
+  const next = linkedId && minutes >= settings.goal ? unpinRecurring(state, linkedId) : state;
+  return { ...next, missions: [...state.missions.filter(item => item.id !== mission.id), mission] };
 }
 
 export function recordDaily(state, id, now = new Date()) {
@@ -114,12 +116,13 @@ export function recordRandom(state, now = new Date()) {
   const mission = randomMission(day(now));
   if (state.missions.some(item => item.id === mission.id)) return state;
   const timestamp = now.toISOString();
-  return { ...state, missions: [...state.missions, {
+  return { ...state, ...(state.pinnedRandomId === mission.id ? { pinnedRandomId: '' } : {}), missions: [...state.missions, {
     ...mission, due: '', quick: true, createdAt: timestamp, completedAt: timestamp,
   }] };
 }
 
 export const recurrenceLabels = {
+  daily: 'Diária',
   weekly: 'Semanal',
   fortnight: 'A cada 2 Semanas',
   monthly: 'Mensal',
@@ -133,7 +136,14 @@ export function nextRecurringOccurrence(template, missions, today = day()) {
   const todayDate = fromDay(today);
   let due;
   let advance;
-  if (pattern === 'weekly' || pattern === 'fortnight') {
+  if (template.quantity) {
+    const goal = quantitativeGoal(template);
+    const { end } = goalProgress(goal, todayDate);
+    return { ...template, id: goalRewardId(goal, todayDate), seriesId: template.id, due: end, completedAt: null, goal };
+  }
+  if (pattern === 'daily') {
+    due = todayDate < anchor ? anchor : todayDate;
+  } else if (pattern === 'weekly' || pattern === 'fortnight') {
     const interval = pattern === 'weekly' ? 7 : 14;
     const first = shift(anchor, ((weekday ?? anchor.getDay()) - anchor.getDay() + 7) % 7);
     const serial = value => Date.parse(value + 'T00:00:00Z') / 86400000;
@@ -150,8 +160,9 @@ export function nextRecurringOccurrence(template, missions, today = day()) {
     if (due < earliest) due = advance(due);
   }
   const completed = new Set(missions.filter(item => item.completedAt).map(item => item.id));
-  const occurrenceId = () => 'recurring:' + template.id + ':' + day(due);
-  while (completed.has(occurrenceId())) due = advance(due);
+  const occurrenceId = () => pattern === 'daily' ? dailyEntryId(template.id, day(due))
+    : 'recurring:' + template.id + ':' + day(due);
+  while (pattern !== 'daily' && completed.has(occurrenceId())) due = advance(due);
   const { miniProgress, ...series } = template;
   const date = day(due);
   return { ...series, id: occurrenceId(), seriesId: template.id, due: date, completedAt: null,
@@ -164,11 +175,12 @@ export function recordRecurring(state, id, now = new Date(), completionNote = ''
   const date = day(now);
   for (const template of state.recurringMissions ?? []) {
     const item = nextRecurringOccurrence(template, state.missions, date);
-    if (item.id !== id) continue;
-    const { recurrence, seriesId, ...mission } = item;
+    if (item.id !== id || template.quantity) continue;
+    if (template.recurrence.pattern === 'daily' && (item.due !== date || dailyCompleted(state, template.id, date))) return state;
+    const { recurrence, seriesId, pinned, archivedQuantity, ...mission } = item;
     const timestamp = now.toISOString();
     const note = completionNote.trim();
-    return { ...state, missions: [...state.missions, { ...mission, quick: true,
+    return { ...unpinRecurring(state, template.id), missions: [...state.missions, { ...mission, quick: true,
       ...(note ? { completionNote: note.slice(0, 1000) } : {}),
       createdAt: timestamp, completedAt: timestamp }] };
   }
@@ -177,7 +189,8 @@ export function recordRecurring(state, id, now = new Date(), completionNote = ''
 
 export function pinnedProjectTasks(project, tasks) {
   const ids = project.pinnedTaskIds ?? (project.nextTaskId ? [project.nextTaskId] : []);
-  return ids.flatMap(id => tasks.filter(task => task.id === id && !task.completedAt));
+  const pinnedIds = new Set([...ids, ...tasks.filter(task => task.pinned).map(task => task.id)]);
+  return [...pinnedIds].flatMap(id => tasks.filter(task => task.id === id && !task.completedAt));
 }
 
 export function nextProjectTask(project, tasks) {
@@ -257,7 +270,7 @@ export function unlockedTitles(totals) {
     .map((title, index) => ({ id: key + ":" + (index + 1), title, key })));
 }
 
-const subcategoryLists = ['missions', 'fixedMissions', 'dailyMissions', 'recurringMissions'];
+const subcategoryLists = ['missions', 'fixedMissions', 'dailyMissions', 'recurringMissions', 'goals'];
 
 export function subcategoryNames(state, attribute) {
   const labels = subcategoryLists.flatMap(key => (state[key] ?? []).map(item => item.subcategories?.[attribute]).filter(Boolean));
@@ -293,16 +306,16 @@ export function updateSubcategory(state, attribute, previous, replacement) {
 
 export function missionHistoryKey(mission) {
   const seriesType = ['daily', 'recurring', 'random'].find(type => mission.id.startsWith(type + ':')) ?? '';
-  const attributes = [...mission.attrs].sort().map(key => [key, mission.subcategories?.[key] ?? '']);
+  const attributes = mission.attrs.map(key => [key, mission.subcategories?.[key] ?? '']);
   return JSON.stringify([seriesType, mission.name, mission.description, mission.difficulty, mission.xp,
     seriesType === 'recurring' ? '' : mission.due, attributes,
     (mission.miniMissions ?? []).map(item => item.title), Boolean(mission.quick)]);
 }
 
 export function setMiniMission(state, missionId, miniId, done, today = day()) {
-  if (missionId.startsWith('recurring:')) {
+  if (/^(recurring|daily):/.test(missionId)) {
     const templates = state.recurringMissions ?? [];
-    const template = templates.find(item => missionId.startsWith('recurring:' + item.id + ':') &&
+    const template = templates.find(item => !item.quantity &&
       nextRecurringOccurrence(item, state.missions, today).id === missionId);
     if (!template?.miniMissions?.some(item => item.id === miniId)) return state;
     const date = missionId.slice(-10);
@@ -321,7 +334,17 @@ export function setMiniMission(state, missionId, miniId, done, today = day()) {
 export function complete(state, id, date = new Date().toISOString()) {
   const mission = state.missions.find(item => item.id === id);
   if (!mission || mission.completedAt || (mission.project && !projectReady(state.missions, id))) return state;
-  return { ...state, missions: state.missions.map(item => item.id === id ? { ...item, completedAt: date } : item) };
+  return { ...state, missions: state.missions.map(item => {
+    if (item.id === id) {
+      const { pinned, ...task } = item;
+      return { ...task, completedAt: date };
+    }
+    if (item.id === mission.projectId) {
+      const ids = item.pinnedTaskIds ?? (item.nextTaskId ? [item.nextTaskId] : []);
+      if (ids.includes(id)) return { ...item, pinnedTaskIds: ids.filter(taskId => taskId !== id) };
+    }
+    return item;
+  }) };
 }
 
 export function reopen(state, id) {
@@ -340,6 +363,137 @@ export function shift(date, days) {
   return result;
 }
 export const monday = date => shift(date, -((date.getDay() + 6) % 7));
+export function quantitativeGoal(template) {
+  const { pattern, start, weekday } = template.recurrence;
+  const period = { daily: 'day', weekly: 'week', fortnight: 'fortnight' }[pattern] ?? 'month';
+  return { ...template, ...template.quantity, period, anchor: start, weekday };
+}
+
+export function unifyRecurring(state) {
+  if (!state.dailyMissions?.length && !state.goals?.length) return state;
+  const { dailyMissions = [], goals = [], ...rest } = state;
+  const recurringMissions = [...(state.recurringMissions ?? [])];
+  const ids = new Set(recurringMissions.map(item => item.id));
+  for (const daily of dailyMissions) {
+    if (ids.has(daily.id)) continue;
+    recurringMissions.push({ ...daily, recurrence: { pattern: 'daily', start: '2000-01-01' } });
+    ids.add(daily.id);
+  }
+  for (const goal of goals) {
+    if (ids.has(goal.id)) continue;
+    const { id, name, xp, attrs, subcategories, period, target, unit, history } = goal;
+    recurringMissions.push({ id, name, xp: xp ?? 25, attrs: attrs ?? ['intelligence'], subcategories, description: '',
+      difficulty: 'easy', recurrence: period === 'week' ? { pattern: 'weekly', weekday: 1, start: '2000-01-01' }
+        : { pattern: 'monthly', start: '2000-01-01' },
+      quantity: { target, unit, history, ...(!xp ? { noReward: true } : {}) },
+    });
+  }
+  return { ...rest, recurringMissions };
+}
+
+export function goalWindow(period, now = new Date(), goal = {}) {
+  if (period === 'day') return { start: day(now), end: day(now) };
+  if (period === 'fortnight') {
+    const anchor = fromDay(goal.anchor);
+    const first = shift(anchor, ((goal.weekday ?? anchor.getDay()) - anchor.getDay() + 7) % 7);
+    const ordinal = date => Date.parse(day(date) + 'T00:00:00Z') / 86400000;
+    const offset = Math.max(0, Math.floor((ordinal(now) - ordinal(first)) / 14));
+    const start = shift(first, offset * 14);
+    return { start: day(start), end: day(shift(start, 13)) };
+  }
+  const start = period === 'week' ? monday(now) : new Date(now.getFullYear(), now.getMonth(), 1);
+  const end = period === 'week' ? shift(start, 6) : new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  return { start: day(start), end: day(end) };
+}
+
+export function goalProgress(goal, now = new Date()) {
+  const window = goalWindow(goal.period, now, goal);
+  const key = [goal.period, goal.unit, window.start].join(':');
+  return { ...window, key, value: goal.history?.[key]?.value ?? 0 };
+}
+
+export function goalRewardId(goal, now = new Date()) {
+  return 'goal:' + goal.id + ':' + goal.period + ':' + goalWindow(goal.period, now, goal).start;
+}
+
+export function adjustGoalProgress(state, id, delta, expectedWindow, now = new Date()) {
+  const template = (state.recurringMissions ?? []).find(item => item.id === id && item.quantity);
+  const goal = template ? quantitativeGoal(template) : (state.goals ?? []).find(item => item.id === id);
+  if (!goal || !Number.isSafeInteger(delta) || !delta) throw new Error('Informe um valor válido.');
+  const { key, start, end, value } = goalProgress(goal, now);
+  if (day(now) < start) throw new Error('Esse período ainda não começou.');
+  if (key !== expectedWindow) throw new Error('O período mudou. Atualize a tela e tente novamente.');
+  const next = Math.max(0, value + delta);
+  if (!Number.isSafeInteger(next)) throw new Error('Esse valor é muito alto.');
+  if (next === value) return state;
+  const entry = { start, end, value: next, target: goal.target, unit: goal.unit, period: goal.period };
+  const missions = state.missions;
+  const rewardId = goalRewardId(goal, now);
+  const timestamp = now.toISOString();
+  const reward = delta > 0 && next >= goal.target && !goal.noReward && goal.xp > 0 && goal.attrs?.length &&
+    !missions.some(item => item.id === rewardId) ? [{
+      id: rewardId, name: goal.name, description: '', due: '', difficulty: 'easy',
+      xp: goal.xp, attrs: goal.attrs, subcategories: goal.subcategories,
+      createdAt: timestamp, completedAt: timestamp,
+    }] : [];
+  const history = { ...goal.history, [key]: entry };
+  const nextState = { ...state, missions: reward.length ? [...missions, ...reward] : missions };
+  if (template) {
+    const updated = { ...nextState, recurringMissions: state.recurringMissions.map(item => item.id === id
+      ? { ...item, quantity: { ...item.quantity, history } } : item) };
+    return value < goal.target && next >= goal.target ? unpinRecurring(updated, id) : updated;
+  }
+  return { ...nextState, goals: state.goals.map(item => item.id === id ? { ...item, history } : item) };
+}
+
+function unpinRecurring(state, id) {
+  if (!state.recurringMissions?.some(item => item.id === id && item.pinned)) return state;
+  return { ...state, recurringMissions: state.recurringMissions.map(item => {
+    if (item.id !== id) return item;
+    const { pinned, ...series } = item;
+    return series;
+  }) };
+}
+
+const validGoalUnit = unit => ['count', 'time'].includes(unit);
+const validGoalPeriod = period => ['day', 'week', 'fortnight', 'month'].includes(period);
+const positiveGoalNumber = value => Number.isSafeInteger(value) && value > 0;
+
+function readQuantity(value) {
+  if (!value || !validGoalUnit(value.unit) || !positiveGoalNumber(value.target)) return;
+  const entries = Object.values(value.history ?? {}).filter(entry => entry && validGoalUnit(entry.unit) && validGoalPeriod(entry.period) &&
+    typeof entry.start === 'string' && entry.start && validDue(entry.start) && typeof entry.end === 'string' &&
+    entry.end >= entry.start && validDue(entry.end) && Number.isSafeInteger(entry.value) && entry.value >= 0 &&
+    positiveGoalNumber(entry.target));
+  return { unit: value.unit, target: value.target, ...(value.noReward === true ? { noReward: true } : {}),
+    history: Object.fromEntries(entries.map(({ start, end, unit, period, value, target }) =>
+      [[period, unit, start].join(':'), { start, end, unit, period, value, target }])) };
+}
+
+function readGoals(goals) {
+  if (!Array.isArray(goals)) return [];
+  return [...new Map(goals.filter(goal => goal && typeof goal.id === 'string' && /^[a-z0-9-]{1,80}$/i.test(goal.id) &&
+    typeof goal.name === 'string' && goal.name.trim() && goal.name.length <= 100 && validGoalUnit(goal.unit) &&
+    validGoalPeriod(goal.period) && positiveGoalNumber(goal.target)).map(({ id, name, unit, period, target, history, xp, attrs, subcategories }) => {
+    const tracks = Array.isArray(attrs) ? [...new Set(attrs.filter(key => Object.hasOwn(attributes, key)))] : [];
+    const labels = Object.fromEntries(tracks.flatMap(key => {
+      const label = subcategories?.[key];
+      return typeof label === 'string' && label.trim() && label.length <= 60 ? [[key, label]] : [];
+    }));
+    const reward = positiveGoalNumber(xp) && xp <= 1000000 && tracks.length
+      ? { xp, attrs: tracks, ...(Object.keys(labels).length ? { subcategories: labels } : {}) } : {};
+
+    const entries = Object.values(history ?? {}).filter(entry => entry && validGoalUnit(entry.unit) && validGoalPeriod(entry.period) &&
+      typeof entry.start === 'string' && entry.start && validDue(entry.start) && typeof entry.end === 'string' &&
+      entry.end >= entry.start && validDue(entry.end) && Number.isSafeInteger(entry.value) && entry.value >= 0 &&
+      positiveGoalNumber(entry.target));
+    return [id, { id, name, unit, period, target, ...reward, history: Object.fromEntries(entries.map(entry => [
+      [entry.period, entry.unit, entry.start].join(':'),
+      { start: entry.start, end: entry.end, value: entry.value, unit: entry.unit, period: entry.period, target: entry.target },
+    ])) }];
+  })).values()];
+}
+
 export function bucket(mission, now = new Date()) {
   if (mission.completedAt) return 'done';
   if (!mission.due) return 'bank';
@@ -376,17 +530,51 @@ export function journalMarkerNames(state) {
   ])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 }
 
-function validJournalEntry(date, entry) {
+export function journalEmotionOptions(state) {
+  return { ...journalEmotions, ...state.journalEmotionOverrides };
+}
+
+const validEmotionOption = (key, value) => /^(?:[a-z]+|custom-[a-z0-9-]+)$/.test(key) &&
+  value && typeof value.label === 'string' && value.label.trim() && value.label.length <= 40 &&
+  typeof value.color === 'string' && /^#[0-9a-f]{6}$/i.test(value.color);
+
+export function changeJournalEmotion(state, key, option) {
+  const previous = journalEmotionOptions(state)[key];
+  if (option && !validEmotionOption(key, option)) throw new Error('Informe um nome e uma cor válidos.');
+  if (!option && !previous) return state;
+  const journalEmotionOverrides = { ...state.journalEmotionOverrides,
+    [key]: option ?? { ...previous, retired: true } };
+  const journal = option ? state.journal : Object.fromEntries(Object.entries(state.journal ?? {}).map(([date, entry]) =>
+    [date, { ...entry, emotions: entry.emotions.filter(id => id !== key) }]));
+  return { ...state, journalEmotionOverrides, journal };
+}
+
+export function changeJournalMarker(state, previous, name) {
+  if (name && !markerName(name)) throw new Error('Informe um nome de até 40 caracteres.');
+  const names = journalMarkerNames(state);
+  if (name && names.some(item => item !== previous && item.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) {
+    throw new Error('Já existe um marcador com esse nome.');
+  }
+  const journalMarkers = names.filter(item => item !== previous);
+  if (name) journalMarkers.push(name);
+  const journal = Object.fromEntries(Object.entries(state.journal ?? {}).map(([date, entry]) =>
+    [date, { ...entry, markers: (entry.markers ?? []).map(item => item === previous ? name : item).filter(Boolean) }]));
+  const journalBadges = (state.journalBadges ?? []).flatMap(badge =>
+    !previous || badge.marker !== previous ? [badge] : name ? [{ ...badge, marker: name }] : []);
+  return { ...state, journalMarkers, journal, journalBadges };
+}
+
+function validJournalEntry(date, entry, emotions) {
   return Boolean(date && validDue(date) && entry && typeof entry.text === 'string' &&
     entry.text.length <= 10000 && Array.isArray(entry.emotions) && entry.emotions.length <= 2 &&
     new Set(entry.emotions).size === entry.emotions.length &&
-    entry.emotions.every(key => Object.hasOwn(journalEmotions, key)) &&
+    entry.emotions.every(key => Object.hasOwn(emotions, key)) &&
     (entry.photoId === undefined || (typeof entry.photoId === "string" && /^[a-z0-9-]{1,80}$/i.test(entry.photoId))) &&
     (entry.markers === undefined || (Array.isArray(entry.markers) && entry.markers.every(markerName))));
 }
 
 export function saveJournalEntry(state, date, entry) {
-  if (!validJournalEntry(date, entry)) throw new Error('Revise a anotação e escolha até duas emoções.');
+  if (!validJournalEntry(date, entry, journalEmotionOptions(state))) throw new Error('Revise a anotação e escolha até duas emoções.');
   const journal = { ...state.journal };
   const text = entry.text.trim();
   const names = new Map(journalMarkerNames(state).map(name => [name.toLocaleLowerCase('pt-BR'), name]));
@@ -528,6 +716,7 @@ export function parseBackup(raw) {
       throw new Error('O backup contém uma mini missão inválida.');
     }
     return { id, name, description, due, difficulty, xp, attrs, createdAt, completedAt,
+      ...(item.pinned === true && !completedAt ? { pinned: true } : {}),
       ...(typeof item.completionNote === 'string' && item.completionNote.length <= 1000 && item.completionNote.trim() ? { completionNote: item.completionNote.trim() } : {}),
       ...(miniMissions?.length ? { miniMissions: miniMissions.map(({ id, title, done }) => ({ id, title, done })) } : {}),
       ...(item.quick ? { quick: true } : {}),
@@ -539,6 +728,8 @@ export function parseBackup(raw) {
   const ids = new Set();
   const missions = data.missions.map(item => readMission(item, ids));
   const restored = { version: 1, player: data.player, missions };
+  if (typeof data.pinnedRandomId === 'string' && /^random:\d{4}-\d{2}-\d{2}$/.test(data.pinnedRandomId)) restored.pinnedRandomId = data.pinnedRandomId;
+  if (Array.isArray(data.goals)) restored.goals = readGoals(data.goals);
   if (Array.isArray(data.listCards)) restored.listCards = readListCards(data.listCards);
   const profilePhoto = readPhotoFrame(data.profilePhoto);
   if (profilePhoto) restored.profilePhoto = profilePhoto;
@@ -592,6 +783,11 @@ export function parseBackup(raw) {
       const template = { id, name, description, difficulty, xp, attrs, ...(subcategories ? { subcategories } : {}) };
       if (key === 'recurringMissions') {
         template.recurrence = validateRecurrence(item.recurrence);
+        if (item.pinned === true) template.pinned = true;
+        const quantity = readQuantity(item.quantity);
+        if (quantity) template.quantity = quantity;
+        const archivedQuantity = readQuantity(item.archivedQuantity);
+        if (archivedQuantity) template.archivedQuantity = archivedQuantity;
         if (miniMissions?.length) template.miniMissions = miniMissions;
         const progress = item.miniProgress;
         if (typeof progress?.date === 'string' && progress.date && validDue(progress.date) && Array.isArray(progress.checked)) {
@@ -617,12 +813,17 @@ export function parseBackup(raw) {
     }
     restored.sleepSettings = { goal, dailyId };
   }
+  if (data.journalEmotionOverrides && typeof data.journalEmotionOverrides === 'object') {
+    restored.journalEmotionOverrides = Object.fromEntries(Object.entries(data.journalEmotionOverrides)
+      .filter(([key, value]) => validEmotionOption(key, value))
+      .map(([key, { label, color, retired }]) => [key, { label, color, ...(retired === true ? { retired: true } : {}) }]));
+  }
   if (data.journal !== undefined) {
     if (!data.journal || typeof data.journal !== 'object' || Array.isArray(data.journal)) {
       throw new Error('O backup contém um diário inválido.');
     }
     restored.journal = Object.fromEntries(Object.entries(data.journal).map(([date, entry]) => {
-      if (!validJournalEntry(date, entry)) throw new Error('O backup contém uma anotação inválida.');
+      if (!validJournalEntry(date, entry, journalEmotionOptions(restored))) throw new Error('O backup contém uma anotação inválida.');
       return [date, { text: entry.text, emotions: entry.emotions,
         ...(entry.photoId ? { photoId: entry.photoId } : {}),
         ...(entry.markers?.length ? { markers: [...new Set(entry.markers)] } : {}) }];

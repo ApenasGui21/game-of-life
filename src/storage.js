@@ -1,9 +1,9 @@
-import { fresh, parseBackup } from './model.js';
+import { fresh, parseBackup, unifyRecurring } from './model.js';
 
 const key = 'game-of-life:v1:' + new URL('../', import.meta.url).pathname;
 export function load() {
   const raw = localStorage.getItem(key);
-  return raw === null ? fresh() : parseBackup(raw);
+  return raw === null ? fresh() : unifyRecurring(parseBackup(raw));
 }
 export async function update(transform, { replace = false } = {}) {
   const commit = () => {
